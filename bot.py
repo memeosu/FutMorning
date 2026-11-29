@@ -131,8 +131,39 @@ def fotmob_fixtures(team):
         st = fx.get("status") or {}
         if st.get("cancelled") or not st.get("utcTime"):
             continue
-        out.append({"kickoff": parse_time(st["utcTime"]), "fotmob_id": fx["id"]})
+        we_home = (fx.get("home") or {}).get("id") == team["fotmob"]
+        opp = (fx.get("away") if we_home else fx.get("home")) or {}
+        out.append({"kickoff": parse_time(st["utcTime"]), "fotmob_id": fx["id"],
+                    "finished": bool(st.get("finished")), "team": team["name"],
+                    "opponent": opp.get("name", "?"), "opponent_id": opp.get("id"), "we_home": we_home,
+                    "competition": (fx.get("tournament") or {}).get("name", "")})
     return out
+
+
+def next_fixture(fixtures, after):
+    """The team's first match starting after `after` (FotMob fixture list)."""
+    later = sorted((f for f in fixtures if f["kickoff"] > after and not f["finished"]),
+                   key=lambda f: f["kickoff"])
+    return later[0] if later else None
+
+
+SHORT_NAMES = {
+    "Manchester United": "Man Utd", "Manchester City": "Man City", "Paris Saint-Germain": "PSG",
+    "Bayern München": "Bayern", "Tottenham Hotspur": "Spurs", "Borussia Dortmund": "Dortmund",
+    "Wolverhampton Wanderers": "Wolves", "Brighton & Hove Albion": "Brighton",
+    "Atletico Madrid": "Atlético", "Atlético Madrid": "Atlético", "Internazionale": "Inter",
+}
+
+
+def short_team(name, cfg=None):
+    custom = (cfg or {}).get("short_names", {})
+    if name in custom or name in SHORT_NAMES:
+        return custom.get(name) or SHORT_NAMES[name]
+    words = name.split()
+    if len(words) > 1 and words[0] == "Deportivo" and len(words[1]) > 3:
+        words = words[1:]
+    words = [w for w in words if w not in ("FC", "CF", "AFC", "SC", "SSC", "AC", "SD", "UD", "CD", "RCD", "KV")] or words
+    return " ".join(words)
 
 
 def from_fotmob(d, followed_ids):
@@ -478,28 +509,45 @@ def fit_for_telegram(src, duration, workdir):
     raise RuntimeError("couldn't get the video under 50 MB")
 
 
-def multipart(fields, file_field, filename, content, content_type):
+def multipart(fields, files):
+    """files: [(field, filename, bytes, content_type)]"""
     boundary = uuid.uuid4().hex
     body = bytearray()
     for k, v in fields.items():
         body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").encode()
-    body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{file_field}\"; "
-             f"filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n").encode()
-    body += content
-    body += f"\r\n--{boundary}--\r\n".encode()
+    for field, filename, content, content_type in files:
+        body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; "
+                 f"filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n").encode()
+        body += content + b"\r\n"
+    body += f"--{boundary}--\r\n".encode()
     return bytes(body), f"multipart/form-data; boundary={boundary}"
 
 
-def send_photo(png, filename, caption, dry):
+def send_album(images, caption, dry):
+    """images: [(filename, png)] -> one Telegram album, caption on the first."""
     if dry:
-        out = PREVIEW_DIR / filename
         PREVIEW_DIR.mkdir(exist_ok=True)
-        out.write_bytes(png)
-        print(f"[dry run] would send image {out} ({len(png) / 1e3:.0f} KB): {caption}\n" + "-" * 40)
+        for filename, png in images:
+            (PREVIEW_DIR / filename).write_bytes(png)
+            print(f"[dry run] image {PREVIEW_DIR / filename} ({len(png) / 1e3:.0f} KB)")
+        print(f"[dry run] album caption:\n{caption}\n" + "-" * 40)
         return
-    fields = {"chat_id": os.environ["TELEGRAM_CHAT_ID"], "caption": caption, "parse_mode": "HTML"}
-    body, ctype = multipart(fields, "photo", filename, png, "image/png")
-    tg_call("sendPhoto", data=body, headers={"Content-Type": ctype}, timeout=120)
+    media, files = [], []
+    for i, (filename, png) in enumerate(images):
+        field = f"img{i}"
+        item = {"type": "photo", "media": f"attach://{field}"}
+        if i == 0:
+            item.update(caption=caption, parse_mode="HTML")
+        media.append(item)
+        files.append((field, filename, png, "image/png"))
+    if len(media) == 1:  # albums need 2+ items
+        fields = {"chat_id": os.environ["TELEGRAM_CHAT_ID"], "caption": caption, "parse_mode": "HTML"}
+        body, ctype = multipart(fields, [("photo", files[0][1], files[0][2], "image/png")])
+        tg_call("sendPhoto", data=body, headers={"Content-Type": ctype}, timeout=120)
+        return
+    fields = {"chat_id": os.environ["TELEGRAM_CHAT_ID"], "media": json.dumps(media)}
+    body, ctype = multipart(fields, files)
+    tg_call("sendMediaGroup", data=body, headers={"Content-Type": ctype}, timeout=120)
 
 
 def send_video(video, caption, dry):
@@ -518,7 +566,7 @@ def send_video(video, caption, dry):
         fields.update({k: v for k, v in info.items() if v})
         if "duration" not in fields and video["duration"]:
             fields["duration"] = video["duration"]
-        body, ctype = multipart(fields, "video", path.name, path.read_bytes(), "video/mp4")
+        body, ctype = multipart(fields, [("video", path.name, path.read_bytes(), "video/mp4")])
         tg_call("sendVideo", data=body, headers={"Content-Type": ctype}, timeout=300)
 
 
@@ -555,9 +603,11 @@ _sent_messages = []  # messages sent during this run
 def tg_call(method, **kw):
     """Call the Telegram API; remembers the id of any message it sends."""
     resp = json.loads(http(f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}/{method}", **kw))
-    mid = (resp.get("result") or {}).get("message_id") if isinstance(resp.get("result"), dict) else None
-    if mid:
-        _sent_messages.append({"id": mid, "sent": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+    result = resp.get("result")
+    for msg in result if isinstance(result, list) else [result]:  # albums return a list
+        if isinstance(msg, dict) and msg.get("message_id"):
+            _sent_messages.append({"id": msg["message_id"],
+                                   "sent": datetime.now(timezone.utc).isoformat(timespec="seconds")})
     return resp
 
 
@@ -652,7 +702,7 @@ def find_matches(cfg, day, tz):
     and ESPN ids (either may be missing if that source is down)."""
     start = time.fromisoformat(cfg["window_start"])
     end = time.fromisoformat(cfg["window_end"])
-    matches = []
+    matches, schedules = [], {}
     for team in cfg["teams"]:
         lists = []
         for source, fn, field in (("FotMob", fotmob_fixtures, "fotmob"), ("ESPN", espn_fixtures, "espn")):
@@ -660,38 +710,84 @@ def find_matches(cfg, day, tz):
                 continue
             try:
                 lists.append(fn(team))
+                if source == "FotMob":
+                    schedules[team["name"]] = lists[-1]
             except Exception as e:
                 print(f"warning: {source} schedule for {team['name']} failed: {e}")
         for fx in [f for lst in lists for f in lst]:
             ko = fx["kickoff"].astimezone(tz)
             if ko.date() != day or not (start <= ko.time() < end):
                 continue
+            ids = {k: fx[k] for k in ("fotmob_id", "espn_id") if fx.get(k)}
             for m in matches:  # same match seen from another source or another team
                 if (abs(m["kickoff"] - fx["kickoff"]) <= SAME_MATCH
-                        and (team["name"] in m["teams"] or any(m.get(k) == fx.get(k) for k in ("fotmob_id", "espn_id") if fx.get(k)))):
-                    m.update({k: v for k, v in fx.items() if k != "kickoff" and v})
+                        and (team["name"] in m["teams"] or any(m.get(k) == v for k, v in ids.items()))):
+                    m.update(ids)
                     m["teams"].add(team["name"])
                     break
             else:
-                matches.append({**fx, "teams": {team["name"]}})
+                matches.append({"kickoff": fx["kickoff"], **ids, "teams": {team["name"]}})
     for m in matches:
         m["key"] = m["kickoff"].strftime("%Y%m%dT%H%M") + "-" + "+".join(sorted(m["teams"]))
+        first = sorted(m["teams"])[0]
+        if first in schedules:
+            m["next"] = next_fixture(schedules[first], m["kickoff"] + timedelta(hours=3))
     return sorted(matches, key=lambda m: m["kickoff"])
 
 
-def report_caption(m):
+def result_emoji(m):
     home, away = m["home"], m["away"]
     ours = [s for s in (home, away) if s["followed"]]
-    emoji = "⚽"
-    if len(ours) == 1:
-        us, them = (home["score"], away["score"]) if ours[0] is home else (away["score"], home["score"])
-        emoji = "✅" if us > them else "❌" if us < them else "🟰"
+    if len(ours) != 1:
+        return "⚽"
+    us, them = (home["score"], away["score"]) if ours[0] is home else (away["score"], home["score"])
+    if us == them and m["status"] == "PEN" and m.get("pens"):
+        us, them = m["pens"] if ours[0] is home else m["pens"][::-1]
+    return "✅" if us > them else "❌" if us < them else "🟰"
+
+
+def score_line(m):
+    pens = f" (pens {m['pens'][0]}–{m['pens'][1]})" if m["status"] == "PEN" and m.get("pens") else ""
+    return (f"{escape(m.get('short_home') or m['home']['name'])} {m['home']['score']}–"
+            f"{m['away']['score']} {escape(m.get('short_away') or m['away']['name'])}{pens}")
+
+
+def next_text(m, tz):
+    n = m.get("next")
+    if not n:
+        return ""
+    ko = n["kickoff"].astimezone(tz)
+    where = "H" if n["we_home"] else "A"
+    comp = f" · {escape(n['competition'])}" if n.get("competition") else ""
+    return f"📅 Next: {escape(short_team(n['opponent']))} ({where}) · {ko.strftime('%a %d %b, %H:%M')}{comp}"
+
+
+def report_caption(m, tz):
+    """One clean line, with the details folded into a tap-to-expand quote."""
+    line = f"{result_emoji(m)} <b>{score_line(m)}</b>"
+    if m.get("motm") and m["motm"][0]:
+        r = f" {m['motm'][1]:.1f}" if m["motm"][1] else ""
+        line += f" · ⭐ {escape(m['motm'][0].split()[-1])}{r}"
+    details = []
+    goals = [e for e in m.get("events") or [] if e["kind"] == "goal"]
+    if goals:
+        details.append("⚽ " + ", ".join(
+            f"{e['minute']} {escape(e['player'])}{' (OG)' if e.get('og') else ' (pen)' if e.get('pen') else ''}"
+            for e in goals))
+    reds = [e for e in m.get("events") or [] if e["kind"] == "red"]
+    if reds:
+        details.append("🟥 " + ", ".join(f"{e['minute']} {escape(e['player'])}" for e in reds))
     league = " · ".join(x for x in (m["league"], m["round"]) if x)
-    return f"{emoji} <b>{escape(home['name'])} {home['score']}–{away['score']} {escape(away['name'])}</b>\n{escape(league)}"
+    if league:
+        details.append(f"🏆 {escape(league)}")
+    if next_text(m, tz):
+        details.append(next_text(m, tz))
+    caption = line + ("\n<blockquote expandable>" + "\n".join(details) + "</blockquote>" if details else "")
+    return caption if len(caption) <= 1000 else line
 
 
 def send_report(m, tz, link, dry, on_first_sent):
-    """Images (match card + lineups pitch) when FotMob data is there; the text
+    """Match card + lineups as one album when FotMob data is there; the text
     report if FotMob is down or drawing the images fails."""
     images = []
     if m.get("raw"):
@@ -702,15 +798,14 @@ def send_report(m, tz, link, dry, on_first_sent):
             print(f"  warning: couldn't draw images, sending text instead: {type(e).__name__}: {e}")
     if not images:
         text = build_report(m, tz)
+        if next_text(m, tz):
+            text += "\n\n" + next_text(m, tz)
         if link:
             text += "\n\n" + youtube_text(link)
         tg_send(text, dry)
         return
-    captions = [report_caption(m), "📋 <b>Lineups & ratings</b>"]
-    for i, (filename, png) in enumerate(images):
-        send_photo(png, filename, captions[min(i, 1)], dry)
-        if i == 0:
-            on_first_sent()  # the score is out: never resend the report after this
+    send_album(images, report_caption(m, tz), dry)
+    on_first_sent()  # the score is out: never resend the report after this
     if link:
         tg_send(youtube_text(link), dry)
 
@@ -735,6 +830,9 @@ def process(c, cfg, tz, state, persist, testing, dry):
         m = from_espn(summary, espn_ids)
     if m is None:
         raise RuntimeError("neither FotMob nor ESPN returned this match")
+    m["next"] = c.get("next") and {**c["next"], "short_opponent": short_team(c["next"]["opponent"], cfg)}
+    m["short_home"] = short_team(m["home"]["name"], cfg)
+    m["short_away"] = short_team(m["away"]["name"], cfg)
 
     label = f"{m['home']['name']} v {m['away']['name']}"
     if not m["finished"]:
@@ -758,11 +856,13 @@ def process(c, cfg, tz, state, persist, testing, dry):
         print(f"{label}: YouTube link sent")
 
     sent = set(st.get("videos_sent", []))
-    score = f"{m['home']['name']} {m['home']['score']}–{m['away']['score']} {m['away']['name']}"
     for v in videos:
         if v["url"] in sent:
             continue
-        caption = f"🎬 <b>{escape(v['title'])}</b>\n{escape(score)}"
+        if "highlights" in v["title"].lower():
+            caption = f"🎬 <b>Highlights</b> · {score_line(m)}"
+        else:  # an individual clip (all_clips mode)
+            caption = f"🎞 {escape(v['title'])}"
         send_video(v, caption, dry)
         sent.add(v["url"])
         st["videos_sent"] = sorted(sent)
