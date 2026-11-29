@@ -1,6 +1,14 @@
 # Morning football report → Telegram
 
-A Telegram bot for you and up to a few friends. Each person follows their own teams, and every morning gets the matches that **kicked off in their overnight window** (default 01:00–08:00 their time), by the end of it:
+I follow Real Madrid from Singapore, so most of their matches kick off somewhere between 1am and 5am my time. I'm asleep for them. Every match day my morning started the same way: open FotMob for the score, scroll through the stats and player ratings, then go digging on YouTube for the highlights. It's my hobby, and it had started to feel like a chore.
+
+So I wrote a script to do it for me. It ran overnight on GitHub while my PC was off, found the Real Madrid match, and had the score, stats and highlights video waiting in Telegram when I woke up. One club, one person, one chat.
+
+Once that worked, I figured plenty of people have the same problem with their own club and their own time zone. So I opened it up: anyone I approve can join the bot, follow whichever teams they like, and set their own morning. It's built so that each extra person costs next to nothing: every match is put together once and shared with everyone who follows it.
+
+## What you get
+
+Each person follows their own teams, and every morning gets the matches that **kicked off in their overnight window** (default 01:00–08:00 their time), by the end of it:
 
 1. **Match card image**: logos, score, scorers/red cards/VAR, team stats with comparison bars (xG, big chances, shots, passes...), player of the match, next match
 2. **Lineups image**: both teams on a pitch in formation with photos, colour-coded FotMob ratings, goal/assist/card/sub icons, and the substitutes
