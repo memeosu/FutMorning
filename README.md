@@ -7,7 +7,7 @@ Runs free on GitHub Actions (your PC can be off), no API keys needed. Every morn
 3. **Highlights video** played right in Telegram (from ESPN, shrunk under Telegram's 50 MB limit when needed)
 4. **YouTube highlights link** instead, when ESPN has no video for that match
 
-Runs at 07:05 and 07:35 (everything by 08:00), plus 09:05 for anything posted late. Each item is sent once: `state.json` keeps track.
+Runs hourly; with the default window everything arrives at 07:05, and videos posted late follow at 08:05-12:05. Each item is sent once to each person: `state.json` keeps track.
 
 ## Where the data comes from
 
@@ -25,41 +25,56 @@ If a data source fails, a ⚠️ message with the error arrives in the chat.
 2. **Secrets**: repo → Settings → Secrets and variables → Actions → add `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
 3. **Test**: Actions → "Football report" → Run workflow with `date` = a recent morning your team played (e.g. `2026-11-29`). Tick `dry_run` to see it in the log only.
 
-## Telegram commands (optional)
+## Friends and Telegram commands
 
-A small free Cloudflare Worker (`worker/`) answers commands in the chat right away:
+A small free Cloudflare Worker (`worker/`) lets friends use the bot, each with their own teams, and answers commands right away.
+
+**Who can use it.** A friend opens the bot in Telegram and sends `/start`. You get a message with **Approve / Decline** buttons; nobody gets reports until you approve them. Limits are in `worker/wrangler.toml`:
+
+| Setting | Default | |
+|---|---|---|
+| `MAX_USERS` | 10 | People in total, you included. Waiting requests count; once full, new people are told it's full |
+| `MAX_TEAMS` | 5 | Teams per friend (no limit for you) |
+| `MAX_REPORTS` | 5 | `/report` requests per friend per day, so nobody can use up the free GitHub minutes |
+
+Change a number, then run `npx wrangler deploy` in `worker/`. `/users` (only for you) lists everyone, with a button to remove each one. A declined person can't ask again; a removed one can.
+
+**Commands**
 
 | Command | Reply |
 |---|---|
-| `/next` | Next match for each team, and whether it's in the morning window |
+| `/next` | Next match for each of your teams, and whether it's in your morning window |
 | `/last` | Last result with scorers and red cards, plus a **📊 Full card + highlights** button |
 | `/table` | League table, your team marked ▶ |
-| `/follow Liverpool` / `/unfollow Liverpool` | Edits `teams.json` in this repo (FotMob and ESPN ids are found for you) |
-| `/teams` | Who you follow |
-| `/report` | Full card + highlights of the last match now, whatever time it kicked off |
+| `/follow Liverpool` / `/unfollow Liverpool` | Your teams (FotMob and ESPN ids are found for you) |
+| `/timezone London` | Your time zone (default Singapore) |
+| `/window 01:00-08:00` | Which kickoffs you get each morning; they arrive by the end time |
+| `/teams` | Your teams and settings |
+| `/report` | Full card + highlights of your last match now, whatever time it kicked off |
 
-Add a team name to ask about any team: `/table Arsenal`, `/next Barcelona`. Only your chat id gets answers. Command messages and replies are deleted each morning at 06:55, like the reports.
+Add a team name to ask about any team: `/table Arsenal`, `/next Barcelona`. Each person's commands, replies and reports are deleted the next morning, an hour before their window ends.
 
-The button and `/report` start this workflow with the match id (`bot.py --match`), so the images and video still come from GitHub Actions, about 2 minutes later.
+**How it fits together.** The workflow runs hourly. Each user gets their matches from an hour before their window ends (07:05 for 08:00) and late videos for 5 hours after. Each match is built once; the video is uploaded to Telegram once and sent to every other follower by its Telegram file id, so more friends cost almost nothing. Users and teams are in a Cloudflare D1 database; GitHub reads them from the Worker using `BOT_API_URL` (variable) and `BOT_API_KEY` (secret). `teams.json` keeps the shared settings (aliases, short names, league channels); its `teams` list is only used to set up your own account the first time, or if the Worker isn't set up.
 
 **Setup** (once, about 5 minutes):
 
 1. Make a free account at [dash.cloudflare.com](https://dash.cloudflare.com/sign-up). No card is needed.
 2. Make a GitHub token at [github.com/settings/personal-access-tokens/new](https://github.com/settings/personal-access-tokens/new):
    - Repository access: only this repo.
-   - Permissions: **Contents** read and write, **Actions** read and write.
+   - Permissions: **Contents** and **Actions** read and write.
 
-   When it expires, `/follow` and `/report` reply with a "GitHub … 401" error. Make a new token and run `npx wrangler secret put GITHUB_TOKEN` in `worker/`.
-3. Run the setup script and follow its prompts. It logs in to Cloudflare, deploys, asks for the bot token, chat id and GitHub token, then connects Telegram:
+   When it expires, `/report` replies with a "GitHub … 401" error: make a new one and run `npx wrangler secret put GITHUB_TOKEN` in `worker/`.
+3. With [Node.js](https://nodejs.org) and the GitHub CLI (`gh auth login`) installed, run the script and follow its prompts:
    ```powershell
-   powershell -ExecutionPolicy Bypass -File worker\setup.ps1
+   pwsh -ExecutionPolicy Bypass -File worker\setup.ps1
    ```
+   It is safe to run again: it skips what's done, redeploys and reconnects Telegram.
 
-Free plan limits (100,000 requests a day) are far above what one chat uses. Logs: `npx wrangler tail` in `worker/`.
+Free plan limits (100,000 requests and 5 million database reads a day) are far above what a group of friends uses. GitHub's 2,000 free minutes a month (private repo) cover the hourly runs: most finish in under a minute. Logs: `npx wrangler tail` in `worker/`.
 
 ## Adding a team
 
-Send `/follow <team>` (see above), or add an entry to `teams` in `teams.json`:
+With the Worker, send `/follow <team>`. Without it, add an entry to `teams` in `teams.json`:
 
 ```json
 { "name": "Liverpool", "fotmob": 8650, "espn": 364, "youtube": ["<channel id>"] }
