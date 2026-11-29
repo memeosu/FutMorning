@@ -39,6 +39,7 @@ UA = "football-report/2.0"
 CONFIG_FILE = Path(os.getenv("CONFIG_FILE", "teams.json"))
 STATE_FILE = Path(os.getenv("STATE_FILE", "state.json"))
 PREVIEW_DIR = Path(os.getenv("PREVIEW_DIR", "preview"))  # dry runs save the images here
+MESSAGES_FILE = Path(os.getenv("MESSAGES_FILE", "messages.json"))  # ids of messages to clear later
 
 HIGHLIGHT_WAIT = timedelta(hours=30)  # stop looking for video/link after this
 SAME_MATCH = timedelta(minutes=30)    # FotMob and ESPN kickoff times may differ slightly
@@ -498,8 +499,7 @@ def send_photo(png, filename, caption, dry):
         return
     fields = {"chat_id": os.environ["TELEGRAM_CHAT_ID"], "caption": caption, "parse_mode": "HTML"}
     body, ctype = multipart(fields, "photo", filename, png, "image/png")
-    http(f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}/sendPhoto",
-         data=body, headers={"Content-Type": ctype}, timeout=120)
+    tg_call("sendPhoto", data=body, headers={"Content-Type": ctype}, timeout=120)
 
 
 def send_video(video, caption, dry):
@@ -519,8 +519,7 @@ def send_video(video, caption, dry):
         if "duration" not in fields and video["duration"]:
             fields["duration"] = video["duration"]
         body, ctype = multipart(fields, "video", path.name, path.read_bytes(), "video/mp4")
-        http(f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}/sendVideo",
-             data=body, headers={"Content-Type": ctype}, timeout=300)
+        tg_call("sendVideo", data=body, headers={"Content-Type": ctype}, timeout=300)
 
 
 # ------------------------------------------------------------ telegram ----
@@ -549,15 +548,73 @@ def split_message(text, limit=TG_LIMIT):
     return chunks
 
 
+_kept_messages = []  # earlier messages still in the chat (from messages.json)
+_sent_messages = []  # messages sent during this run
+
+
+def tg_call(method, **kw):
+    """Call the Telegram API; remembers the id of any message it sends."""
+    resp = json.loads(http(f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}/{method}", **kw))
+    mid = (resp.get("result") or {}).get("message_id") if isinstance(resp.get("result"), dict) else None
+    if mid:
+        _sent_messages.append({"id": mid, "sent": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+    return resp
+
+
 def tg_send(text, dry=False):
     if dry:
         print(text, "\n" + "-" * 40)
         return
-    token, chat = os.environ["TELEGRAM_BOT_TOKEN"], os.environ["TELEGRAM_CHAT_ID"]
+    chat = os.environ["TELEGRAM_CHAT_ID"]
     for chunk in split_message(text):
-        http(f"https://api.telegram.org/bot{token}/sendMessage",
-             data=json.dumps({"chat_id": chat, "text": chunk, "parse_mode": "HTML"}).encode("utf-8"),
-             headers={"Content-Type": "application/json"})
+        tg_call("sendMessage",
+                data=json.dumps({"chat_id": chat, "text": chunk, "parse_mode": "HTML"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"})
+
+
+def load_messages():
+    try:
+        return json.loads(MESSAGES_FILE.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return []
+
+
+def save_messages():
+    seen, out = set(), []
+    for m in _kept_messages + _sent_messages:
+        if m["id"] not in seen:
+            seen.add(m["id"])
+            out.append(m)
+    MESSAGES_FILE.write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8")
+
+
+def clear_old_messages(cfg, tz):
+    """Delete what the bot sent before today (or before the last N days).
+    Telegram only allows deleting a bot's message within 48 hours of sending,
+    so anything older is just forgotten."""
+    global _kept_messages
+    msgs = load_messages()
+    days = int(cfg.get("clear_after_days") or 0)
+    if days <= 0:
+        _kept_messages = msgs
+        return
+    now = datetime.now(timezone.utc)
+    first_kept_day = now.astimezone(tz).date() - timedelta(days=days - 1)
+    old = [m for m in msgs if parse_time(m["sent"]).astimezone(tz).date() < first_kept_day]
+    deletable = [m["id"] for m in old if now - parse_time(m["sent"]) < timedelta(hours=47)]
+    deleted = 0
+    for i in range(0, len(deletable), 100):  # deleteMessages takes up to 100 ids
+        try:
+            tg_call("deleteMessages",
+                    data=json.dumps({"chat_id": os.environ["TELEGRAM_CHAT_ID"],
+                                     "message_ids": deletable[i:i + 100]}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"})
+            deleted += len(deletable[i:i + 100])
+        except Exception as e:
+            print(f"warning: couldn't delete old messages: {e}")
+    _kept_messages = [m for m in msgs if m not in old]
+    if old:
+        print(f"Cleared {deleted} message(s) from earlier days")
 
 
 def youtube_text(found):
@@ -572,6 +629,7 @@ def load_config():
     cfg.setdefault("window_start", "01:00")
     cfg.setdefault("window_end", "08:00")
     cfg.setdefault("all_clips", False)
+    cfg.setdefault("clear_after_days", 1)
     if not cfg.get("teams"):
         raise RuntimeError(f"No teams in {CONFIG_FILE}")
     return cfg
@@ -729,19 +787,26 @@ def main():
         if not testing and not args.dry_run:
             save_state(state)
 
+    if not args.dry_run:
+        clear_old_messages(cfg, tz)  # keep the chat to today's reports
+
     day = date.fromisoformat(args.date) if args.date else datetime.now(tz).date()
     matches = find_matches(cfg, day, tz)
     print(f"{day}: {len(matches)} match(es) kicking off "
           f"{cfg['window_start']}-{cfg['window_end']} {cfg['timezone']}")
 
     errors = []
-    for c in matches:
-        try:
-            process(c, cfg, tz, state, persist, testing, args.dry_run)
-        except Exception as e:  # one bad match shouldn't stop the others
-            errors.append(f"{c['key']}: {type(e).__name__}: {e}")
-            print(f"ERROR {errors[-1]}", file=sys.stderr)
-    persist()
+    try:
+        for c in matches:
+            try:
+                process(c, cfg, tz, state, persist, testing, args.dry_run)
+            except Exception as e:  # one bad match shouldn't stop the others
+                errors.append(f"{c['key']}: {type(e).__name__}: {e}")
+                print(f"ERROR {errors[-1]}", file=sys.stderr)
+    finally:
+        persist()
+        if not args.dry_run:
+            save_messages()
     if errors:
         raise RuntimeError(" | ".join(errors))
 
@@ -760,6 +825,7 @@ if __name__ == "__main__":
         if "--dry-run" not in sys.argv and os.getenv("TELEGRAM_BOT_TOKEN"):
             try:  # tell the chat, so the bot never fails silently
                 tg_send(f"⚠️ Football report failed\n<code>{escape(msg[:500])}</code>")
+                save_messages()  # so the alert is cleared tomorrow too
             except Exception:
                 pass
         sys.exit(1)

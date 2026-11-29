@@ -49,6 +49,7 @@ Add an entry to `teams` in `teams.json`:
 ## Options in teams.json
 
 - `all_clips`: `false` sends just the highlights video. `true` also sends ESPN's individual goal/red-card clips.
+- `clear_after_days`: `1` (default) deletes the bot's messages from earlier days at each morning run, so the chat only shows today's reports. `2` keeps yesterday's too, `0` never deletes. Telegram only lets a bot delete its messages within 48 hours, so messages are deleted the next morning or never. Message ids are kept in `messages.json`.
 - `window_start` / `window_end`: kickoff window in local time. If you change the schedule too, edit the `cron` lines in the workflow (UTC = Singapore minus 8 hours, so 07:05 is `5 23 * * *`).
 
 ## Limits

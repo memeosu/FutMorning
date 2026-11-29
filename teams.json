@@ -3,6 +3,7 @@
   "window_start": "01:00",
   "window_end": "08:00",
   "all_clips": false,
+  "clear_after_days": 1,
   "teams": [
     {
       "name": "Real Madrid",
