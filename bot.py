@@ -9,8 +9,9 @@ morning window (default 01:00-08:00 local time) and, once each is finished, send
 
 Data: FotMob (report), ESPN (video clips, and a stats-only report if FotMob
 fails), YouTube channel RSS (highlights link). No API keys needed.
-Env vars: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
-Optional: CONFIG_FILE (teams.json), STATE_FILE (state.json)
+Env vars: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (the owner)
+Optional: BOT_API_URL + BOT_API_KEY (the Cloudflare Worker: many users, each with
+own teams/time zone), CONFIG_FILE (teams.json), STATE_FILE (state.json)
 Standard library only; ffmpeg is used (and installed on GitHub if missing)
 only when a video is over Telegram's 50 MB upload limit.
 """
@@ -523,15 +524,31 @@ def multipart(fields, files):
     return bytes(body), f"multipart/form-data; boundary={boundary}"
 
 
-def send_album(images, caption, dry):
-    """images: [(filename, png)] -> one Telegram album, caption on the first."""
+def photo_ids(result):
+    """file_ids of the photos in a sendMediaGroup/sendPhoto result."""
+    msgs = result if isinstance(result, list) else [result]
+    return [m["photo"][-1]["file_id"] for m in msgs if isinstance(m, dict) and m.get("photo")]
+
+
+def send_album(images, caption, chat, dry, file_ids=None):
+    """images: [(filename, png)] -> one Telegram album, caption on the first.
+    With file_ids (from an earlier upload of the same images) nothing is uploaded.
+    Returns the photos' file_ids, for sending the same album to other chats."""
     if dry:
         PREVIEW_DIR.mkdir(exist_ok=True)
         for filename, png in images:
             (PREVIEW_DIR / filename).write_bytes(png)
             print(f"[dry run] image {PREVIEW_DIR / filename} ({len(png) / 1e3:.0f} KB)")
-        print(f"[dry run] album caption:\n{caption}\n" + "-" * 40)
-        return
+        print(f"[dry run] album caption for {chat}:\n{caption}\n" + "-" * 40)
+        return []
+    if file_ids:
+        if len(file_ids) == 1:
+            resp = tg_json("sendPhoto", chat_id=chat, photo=file_ids[0], caption=caption, parse_mode="HTML")
+        else:
+            media = [{"type": "photo", "media": fid} for fid in file_ids]
+            media[0].update(caption=caption, parse_mode="HTML")
+            resp = tg_json("sendMediaGroup", chat_id=chat, media=media)
+        return photo_ids(resp["result"]) or file_ids
     media, files = [], []
     for i, (filename, png) in enumerate(images):
         field = f"img{i}"
@@ -541,16 +558,23 @@ def send_album(images, caption, dry):
         media.append(item)
         files.append((field, filename, png, "image/png"))
     if len(media) == 1:  # albums need 2+ items
-        fields = {"chat_id": os.environ["TELEGRAM_CHAT_ID"], "caption": caption, "parse_mode": "HTML"}
+        fields = {"chat_id": chat, "caption": caption, "parse_mode": "HTML"}
         body, ctype = multipart(fields, [("photo", files[0][1], files[0][2], "image/png")])
-        tg_call("sendPhoto", data=body, headers={"Content-Type": ctype}, timeout=120)
+        resp = tg_call("sendPhoto", data=body, headers={"Content-Type": ctype}, timeout=120)
+    else:
+        fields = {"chat_id": chat, "media": json.dumps(media)}
+        body, ctype = multipart(fields, files)
+        resp = tg_call("sendMediaGroup", data=body, headers={"Content-Type": ctype}, timeout=120)
+    return photo_ids(resp["result"])
+
+
+def send_video(video, caption, chat, dry, files):
+    """Uploads the video once; other chats get it by file_id (instant, no re-upload).
+    files: the match's saved file_ids, updated here."""
+    fid = files.get(video["url"])
+    if fid and not dry:
+        tg_json("sendVideo", chat_id=chat, video=fid, caption=caption, parse_mode="HTML", supports_streaming=True)
         return
-    fields = {"chat_id": os.environ["TELEGRAM_CHAT_ID"], "media": json.dumps(media)}
-    body, ctype = multipart(fields, files)
-    tg_call("sendMediaGroup", data=body, headers={"Content-Type": ctype}, timeout=120)
-
-
-def send_video(video, caption, dry):
     with tempfile.TemporaryDirectory() as tmp:
         workdir = Path(tmp)
         src = workdir / "clip.mp4"
@@ -558,16 +582,18 @@ def send_video(video, caption, dry):
         print(f"  downloaded {video['title']!r}: {src.stat().st_size / 1e6:.1f} MB")
         path = fit_for_telegram(src, video["duration"], workdir)
         if dry:
-            print(f"[dry run] would send video ({path.stat().st_size / 1e6:.1f} MB): {caption}\n" + "-" * 40)
+            print(f"[dry run] would send video to {chat} ({path.stat().st_size / 1e6:.1f} MB): {caption}\n" + "-" * 40)
             return
         info = probe(path)
-        fields = {"chat_id": os.environ["TELEGRAM_CHAT_ID"], "caption": caption,
-                  "parse_mode": "HTML", "supports_streaming": "true"}
+        fields = {"chat_id": chat, "caption": caption, "parse_mode": "HTML", "supports_streaming": "true"}
         fields.update({k: v for k, v in info.items() if v})
         if "duration" not in fields and video["duration"]:
             fields["duration"] = video["duration"]
         body, ctype = multipart(fields, [("video", path.name, path.read_bytes(), "video/mp4")])
-        tg_call("sendVideo", data=body, headers={"Content-Type": ctype}, timeout=300)
+        res = tg_call("sendVideo", data=body, headers={"Content-Type": ctype}, timeout=300)["result"]
+        sent = res.get("video") or res.get("document") or {}
+        if sent.get("file_id"):
+            files[video["url"]] = sent["file_id"]
 
 
 # ------------------------------------------------------------ telegram ----
@@ -596,7 +622,7 @@ def split_message(text, limit=TG_LIMIT):
     return chunks
 
 
-_kept_messages = []  # earlier messages still in the chat (from messages.json)
+_kept_messages = []  # earlier messages still in the chat (messages.json, single-chat mode)
 _sent_messages = []  # messages sent during this run
 
 
@@ -606,20 +632,23 @@ def tg_call(method, **kw):
     result = resp.get("result")
     for msg in result if isinstance(result, list) else [result]:  # albums return a list
         if isinstance(msg, dict) and msg.get("message_id"):
-            _sent_messages.append({"id": msg["message_id"],
+            _sent_messages.append({"id": msg["message_id"], "chat": str((msg.get("chat") or {}).get("id", "")),
                                    "sent": datetime.now(timezone.utc).isoformat(timespec="seconds")})
     return resp
 
 
-def tg_send(text, dry=False):
+def tg_json(method, **payload):
+    return tg_call(method, data=json.dumps(payload).encode("utf-8"),
+                   headers={"Content-Type": "application/json"}, timeout=60)
+
+
+def tg_send(text, chat, dry=False):
     if dry:
-        print(text, "\n" + "-" * 40)
+        print(f"[to {chat}]", text, "\n" + "-" * 40)
         return
-    chat = os.environ["TELEGRAM_CHAT_ID"]
     for chunk in split_message(text):
-        tg_call("sendMessage",
-                data=json.dumps({"chat_id": chat, "text": chunk, "parse_mode": "HTML"}).encode("utf-8"),
-                headers={"Content-Type": "application/json"})
+        tg_json("sendMessage", chat_id=chat, text=chunk, parse_mode="HTML",
+                link_preview_options={"is_disabled": False})
 
 
 def load_messages():
@@ -630,6 +659,15 @@ def load_messages():
 
 
 def save_messages():
+    """With the Worker, it deletes old messages itself, so it is told the ids.
+    Without it (single chat), they go to messages.json for clear_old_messages."""
+    if BOT_API:
+        if _sent_messages:
+            items = [{"chat_id": m["chat"], "message_id": m["id"],
+                      "t": int(parse_time(m["sent"]).timestamp() * 1000)} for m in _sent_messages if m["chat"]]
+            api("/api/messages", {"messages": items})
+            _sent_messages.clear()
+        return
     seen, out = set(), []
     for m in _kept_messages + _sent_messages:
         if m["id"] not in seen:
@@ -639,7 +677,7 @@ def save_messages():
 
 
 def clear_old_messages(cfg, tz):
-    """Delete what the bot sent before today (or before the last N days).
+    """Single-chat mode: delete what the bot sent before today (or the last N days).
     Telegram only allows deleting a bot's message within 48 hours of sending,
     so anything older is just forgotten."""
     global _kept_messages
@@ -655,10 +693,7 @@ def clear_old_messages(cfg, tz):
     deleted = 0
     for i in range(0, len(deletable), 100):  # deleteMessages takes up to 100 ids
         try:
-            tg_call("deleteMessages",
-                    data=json.dumps({"chat_id": os.environ["TELEGRAM_CHAT_ID"],
-                                     "message_ids": deletable[i:i + 100]}).encode("utf-8"),
-                    headers={"Content-Type": "application/json"})
+            tg_json("deleteMessages", chat_id=os.environ["TELEGRAM_CHAT_ID"], message_ids=deletable[i:i + 100])
             deleted += len(deletable[i:i + 100])
         except Exception as e:
             print(f"warning: couldn't delete old messages: {e}")
@@ -672,6 +707,61 @@ def youtube_text(found):
     return f"🎬 <b>Highlights</b>\n{escape(title)}\n{url}"
 
 
+# ---------------------------------------------------------------- users ----
+# With the Cloudflare Worker (BOT_API_URL + BOT_API_KEY), each approved user has
+# their own teams, time zone and window. Without it, teams.json is one user:
+# the TELEGRAM_CHAT_ID chat.
+BOT_API = os.getenv("BOT_API_URL", "").rstrip("/")
+DELIVER_FROM = timedelta(hours=1)  # start sending this long before the window ends (07:00 for 08:00)
+DELIVER_FOR = timedelta(hours=5)   # and keep checking for late videos this long after
+
+
+def api(path, payload=None):
+    headers = {"Authorization": f"Bearer {os.environ['BOT_API_KEY']}"}
+    data = None
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    return json.loads(http(f"{BOT_API}{path}", headers=headers, data=data))
+
+
+def load_users(cfg):
+    if BOT_API:
+        users = api("/api/users")["users"]
+    else:
+        users = [{"chat_id": os.environ.get("TELEGRAM_CHAT_ID", ""), "tz": cfg["timezone"],
+                  "window_start": cfg["window_start"], "window_end": cfg["window_end"], "teams": cfg.get("teams", [])}]
+    for u in users:
+        u["chat_id"] = str(u["chat_id"])
+        u["zone"] = ZoneInfo(u["tz"])
+        u["ids"] = {t["fotmob"] for t in u["teams"] if t.get("fotmob") is not None}
+    return users
+
+
+def window(u, day):
+    z = u["zone"]
+    return (datetime.combine(day, time.fromisoformat(u["window_start"]), z),
+            datetime.combine(day, time.fromisoformat(u["window_end"]), z))
+
+
+def in_window(u, kickoff):
+    start, end = window(u, kickoff.astimezone(u["zone"]).date())
+    return start <= kickoff < end
+
+
+def due(u, kickoff, now):
+    """Is now u's delivery time for a match that kicked off at `kickoff`?"""
+    _, end = window(u, kickoff.astimezone(u["zone"]).date())
+    return end - DELIVER_FROM <= now < end + DELIVER_FOR
+
+
+def delivering(u, now):
+    """Is u in a delivery period today or (for late windows) yesterday?"""
+    today = now.astimezone(u["zone"]).date()
+    return any(end - DELIVER_FROM <= now < end + DELIVER_FOR
+               for _, end in (window(u, today), window(u, today - timedelta(days=1))))
+
+
 # ----------------------------------------------------------------- main ----
 def load_config():
     cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
@@ -680,7 +770,7 @@ def load_config():
     cfg.setdefault("window_end", "08:00")
     cfg.setdefault("all_clips", False)
     cfg.setdefault("clear_after_days", 1)
-    if not cfg.get("teams"):
+    if not cfg.get("teams") and not BOT_API:
         raise RuntimeError(f"No teams in {CONFIG_FILE}")
     return cfg
 
@@ -693,17 +783,42 @@ def load_state():
 
 
 def save_state(state):
-    keep = dict(sorted(state.items(), key=lambda kv: kv[1].get("kickoff", ""))[-40:])
+    keep = dict(sorted(state.items(), key=lambda kv: kv[1].get("kickoff", ""))[-60:])
     STATE_FILE.write_text(json.dumps(keep, indent=2) + "\n", encoding="utf-8")
 
 
-def find_matches(cfg, day, tz):
-    """Today's in-window matches for every team, each linked to its FotMob
-    and ESPN ids (either may be missing if that source is down)."""
-    start = time.fromisoformat(cfg["window_start"])
-    end = time.fromisoformat(cfg["window_end"])
+def state_entry(state, c):
+    """Per-match state: what each chat got, and uploaded file_ids to reuse.
+    Entries from the single-chat version (keyed by team names) are taken over
+    for the owner's chat, so nothing is sent twice after the upgrade."""
+    if c["key"] not in state:
+        prefix = c["kickoff"].strftime("%Y%m%dT%H%M") + "-"
+        old = next((k for k, v in state.items() if k.startswith(prefix) and "chats" not in v), None)
+        entry = {"kickoff": c["kickoff"].isoformat(), "chats": {}, "files": {}}
+        if old:
+            v = state.pop(old)
+            owner = os.getenv("TELEGRAM_CHAT_ID", "")
+            entry["chats"][owner] = {"report": v.get("report_sent", False), "link": v.get("link_sent", False),
+                                     "videos": v.get("videos_sent", [])}
+        state[c["key"]] = entry
+    st = state[c["key"]]
+    st.setdefault("chats", {})
+    st.setdefault("files", {})
+    return st
+
+
+def find_matches(users, since, until):
+    """Matches of every followed team kicking off between since and until, each
+    linked to its FotMob and ESPN ids (either may be missing if that source is down)."""
+    teams = {}
+    for u in users:
+        for t in u["teams"]:
+            e = teams.setdefault(t["fotmob"], {**t, "youtube": []})
+            e["youtube"] = list(dict.fromkeys(e["youtube"] + list(t.get("youtube") or [])))
+            if e.get("espn") is None and t.get("espn") is not None:
+                e["espn"] = t["espn"]
     matches, schedules = [], {}
-    for team in cfg["teams"]:
+    for fid, team in teams.items():
         lists = []
         for source, fn, field in (("FotMob", fotmob_fixtures, "fotmob"), ("ESPN", espn_fixtures, "espn")):
             if team.get(field) is None:
@@ -711,27 +826,26 @@ def find_matches(cfg, day, tz):
             try:
                 lists.append(fn(team))
                 if source == "FotMob":
-                    schedules[team["name"]] = lists[-1]
+                    schedules[fid] = lists[-1]
             except Exception as e:
                 print(f"warning: {source} schedule for {team['name']} failed: {e}")
         for fx in [f for lst in lists for f in lst]:
-            ko = fx["kickoff"].astimezone(tz)
-            if ko.date() != day or not (start <= ko.time() < end):
+            if not (since <= fx["kickoff"] <= until):
                 continue
             ids = {k: fx[k] for k in ("fotmob_id", "espn_id") if fx.get(k)}
             for m in matches:  # same match seen from another source or another team
                 if (abs(m["kickoff"] - fx["kickoff"]) <= SAME_MATCH
-                        and (team["name"] in m["teams"] or any(m.get(k) == v for k, v in ids.items()))):
+                        and (fid in m["teams"] or any(m.get(k) == v for k, v in ids.items()))):
                     m.update(ids)
-                    m["teams"].add(team["name"])
+                    m["teams"].add(fid)
                     break
             else:
-                matches.append({"kickoff": fx["kickoff"], **ids, "teams": {team["name"]}})
+                matches.append({"kickoff": fx["kickoff"], **ids, "teams": {fid}})
     for m in matches:
-        m["key"] = m["kickoff"].strftime("%Y%m%dT%H%M") + "-" + "+".join(sorted(m["teams"]))
-        first = sorted(m["teams"])[0]
-        if first in schedules:
-            m["next"] = next_fixture(schedules[first], m["kickoff"] + timedelta(hours=3))
+        m["key"] = m["kickoff"].strftime("%Y%m%dT%H%M") + "-" + str(m.get("fotmob_id") or f"espn{m.get('espn_id')}")
+        m["team_info"] = [teams[f] for f in sorted(m["teams"])]
+        m["next"] = {f: next_fixture(schedules[f], m["kickoff"] + timedelta(hours=3))
+                     for f in m["teams"] if f in schedules}
     return sorted(matches, key=lambda m: m["kickoff"])
 
 
@@ -786,34 +900,57 @@ def report_caption(m, tz):
     return caption if len(caption) <= 1000 else line
 
 
-def send_report(m, tz, link, dry, on_first_sent):
+def for_user(m, c, u, cfg):
+    """The match as this user sees it: their side marked as followed (for WIN/LOSS)
+    and their team's next match."""
+    mu = {**m, "home": dict(m["home"]), "away": dict(m["away"])}
+    mine = [f for f in sorted(c["teams"]) if f in u["ids"]]
+    home_id, away_id = (m["raw"]["header"]["teams"][0]["id"], m["raw"]["header"]["teams"][1]["id"]) if m.get("raw") else (None, None)
+    if home_id is not None:
+        mu["home"]["followed"] = home_id in u["ids"]
+        mu["away"]["followed"] = away_id in u["ids"]
+    nxt = c["next"].get(mine[0]) if mine else None
+    mu["next"] = nxt and {**nxt, "short_opponent": short_team(nxt["opponent"], cfg)}
+    return mu
+
+
+def send_report(mu, u, link, dry, st, cache, on_first_sent):
     """Match card + lineups as one album when FotMob data is there; the text
-    report if FotMob is down or drawing the images fails."""
-    images = []
-    if m.get("raw"):
+    report if FotMob is down or drawing the images fails. Users who see the
+    same card (same time zone, side and next match) share one upload."""
+    chat, tz = u["chat_id"], u["zone"]
+    variant = f"album|{u['tz']}|{int(mu['home']['followed'])}{int(mu['away']['followed'])}|" \
+              f"{(mu.get('next') or {}).get('fotmob_id')}"
+    caption = report_caption(mu, tz)
+    file_ids = st["files"].get(variant)
+    images = cache.get(variant)
+    if not file_ids and images is None and mu.get("raw"):
         try:
             import render  # needs Pillow; only imported when used
-            images = render.render_all(m, m["raw"], tz)
+            images = cache[variant] = render.render_all(mu, mu["raw"], tz)
         except Exception as e:
             print(f"  warning: couldn't draw images, sending text instead: {type(e).__name__}: {e}")
-    if not images:
-        text = build_report(m, tz)
-        if next_text(m, tz):
-            text += "\n\n" + next_text(m, tz)
+            images = cache[variant] = []
+    if not file_ids and not images:
+        text = build_report(mu, tz)
+        if next_text(mu, tz):
+            text += "\n\n" + next_text(mu, tz)
         if link:
             text += "\n\n" + youtube_text(link)
-        tg_send(text, dry)
+        tg_send(text, chat, dry)
         return
-    send_album(images, report_caption(m, tz), dry)
+    ids = send_album(images or [], caption, chat, dry, file_ids)
+    if ids and not dry:
+        st["files"][variant] = ids
     on_first_sent()  # the score is out: never resend the report after this
     if link:
-        tg_send(youtube_text(link), dry)
+        tg_send(youtube_text(link), chat, dry)
 
 
-def process(c, cfg, tz, state, persist, testing, dry):
-    teams = [t for t in cfg["teams"] if t["name"] in c["teams"]]
-    fotmob_ids = {t["fotmob"] for t in cfg["teams"] if t.get("fotmob") is not None}
-    espn_ids = {str(t["espn"]) for t in cfg["teams"] if t.get("espn") is not None}
+def process(c, recipients, cfg, state, persist, force, dry):
+    """Build the match once, then deliver to each recipient what they haven't had."""
+    fotmob_ids = {t["fotmob"] for t in c["team_info"] if t.get("fotmob") is not None}
+    espn_ids = {str(t["espn"]) for t in c["team_info"] if t.get("espn") is not None}
 
     m = summary = None
     if c.get("espn_id"):
@@ -830,7 +967,6 @@ def process(c, cfg, tz, state, persist, testing, dry):
         m = from_espn(summary, espn_ids)
     if m is None:
         raise RuntimeError("neither FotMob nor ESPN returned this match")
-    m["next"] = c.get("next") and {**c["next"], "short_opponent": short_team(c["next"]["opponent"], cfg)}
     m["short_home"] = short_team(m["home"]["name"], cfg)
     m["short_away"] = short_team(m["away"]["name"], cfg)
 
@@ -838,80 +974,119 @@ def process(c, cfg, tz, state, persist, testing, dry):
     if not m["finished"]:
         print(f"{label}: not finished yet")
         return
-    st = state.setdefault(c["key"], {"kickoff": m["kickoff"].isoformat()})
-    looking = testing or datetime.now(timezone.utc) - m["kickoff"] <= HIGHLIGHT_WAIT
+    st = state_entry(state, c)
+    chats = {u["chat_id"]: st["chats"].setdefault(u["chat_id"], {}) for u in recipients}
+    looking = force or datetime.now(timezone.utc) - m["kickoff"] <= HIGHLIGHT_WAIT
     videos = espn_videos(summary, m["kickoff"], cfg["all_clips"]) if summary and looking else []
-    link = find_youtube(m, teams, cfg) if looking and not st.get("link_sent") and not videos else None
+    want_link = looking and not videos and any(not cs.get("link") for cs in chats.values())
+    link = find_youtube(m, c["team_info"], cfg) if want_link else None
+    cache = {}
 
-    if not st.get("report_sent"):
-        send_report(m, tz, link, dry, on_first_sent=lambda: (st.update(report_sent=True), persist()))
-        st["report_sent"] = True
-        st["link_sent"] = bool(link)
-        persist()  # saved right away, so a later failure can't cause a resend
-        print(f"{label}: report sent ({m['source']})" + (" with YouTube link" if link else ""))
-    elif link:
-        tg_send(youtube_text(link), dry)
-        st["link_sent"] = True
-        persist()
-        print(f"{label}: YouTube link sent")
-
-    sent = set(st.get("videos_sent", []))
-    for v in videos:
-        if v["url"] in sent:
-            continue
-        if "highlights" in v["title"].lower():
-            caption = f"🎬 <b>Highlights</b> · {score_line(m)}"
-        else:  # an individual clip (all_clips mode)
-            caption = f"🎞 {escape(v['title'])}"
-        send_video(v, caption, dry)
-        sent.add(v["url"])
-        st["videos_sent"] = sorted(sent)
-        persist()
-        print(f"{label}: video sent: {v['title']}")
-    if not videos and not st.get("link_sent"):
+    for u in recipients:
+        cs, chat = chats[u["chat_id"]], u["chat_id"]
+        try:
+            mu = for_user(m, c, u, cfg)
+            if not cs.get("report"):
+                send_report(mu, u, link, dry, st, cache, on_first_sent=lambda: (cs.update(report=True), persist()))
+                cs["report"] = True
+                cs["link"] = bool(link)
+                persist()  # saved right away, so a later failure can't cause a resend
+                print(f"{label} -> {chat}: report sent ({m['source']})" + (" with YouTube link" if link else ""))
+            elif link and not cs.get("link"):
+                tg_send(youtube_text(link), chat, dry)
+                cs["link"] = True
+                persist()
+                print(f"{label} -> {chat}: YouTube link sent")
+            sent = set(cs.get("videos", []))
+            for v in videos:
+                if v["url"] in sent:
+                    continue
+                if "highlights" in v["title"].lower():
+                    caption = f"🎬 <b>Highlights</b> · {score_line(mu)}"
+                else:  # an individual clip (all_clips mode)
+                    caption = f"🎞 {escape(v['title'])}"
+                send_video(v, caption, chat, dry, st["files"])
+                sent.add(v["url"])
+                cs["videos"] = sorted(sent)
+                persist()
+                print(f"{label} -> {chat}: video sent: {v['title']}")
+        except Exception as e:  # one chat failing (e.g. they blocked the bot) shouldn't stop the rest
+            print(f"  ERROR sending {label} to {chat}: {type(e).__name__}: {redact(str(e))}", file=sys.stderr)
+    if not videos and not link:
         print(f"{label}: no video or highlights link yet")
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--date", help="test with another day, YYYY-MM-DD in your time zone (no state saved)")
+    ap.add_argument("--date", help="test with another day, YYYY-MM-DD in each user's time zone (no state saved; "
+                                   "only the owner's chat unless --chat is given)")
     ap.add_argument("--dry-run", action="store_true", help="print instead of sending")
     ap.add_argument("--match", help="send the report and video for this FotMob match id now, "
                                     "whatever its kickoff time (the Telegram /report command)")
+    ap.add_argument("--chat", help="only this chat id")
     args = ap.parse_args()
     testing = bool(args.date)
+    now = datetime.now(timezone.utc)
 
     cfg = load_config()
-    tz = ZoneInfo(cfg["timezone"])
+    users = load_users(cfg)
+    if args.chat or args.date:
+        only = args.chat or os.getenv("TELEGRAM_CHAT_ID", "")
+        users = [u for u in users if u["chat_id"] == str(only)]
+        if not users:
+            raise RuntimeError(f"chat {only} isn't an approved user")
     state = {} if testing else load_state()
 
     def persist():
         if not testing and not args.dry_run:
             save_state(state)
 
+    if not BOT_API and not args.dry_run and not args.match:
+        clear_old_messages(cfg, users[0]["zone"])  # single-chat mode; the Worker clears otherwise
+
     if args.match:
         details = get_json(f"{FOTMOB}/matchDetails", matchId=args.match)
-        day = parse_time(details["general"]["matchTimeUTCDate"]).astimezone(tz).date()
-        cfg["window_start"], cfg["window_end"] = "00:00", "23:59:59.999999"
-        matches = [c for c in find_matches(cfg, day, tz) if str(c.get("fotmob_id")) == str(args.match)]
-        if not matches:
-            raise RuntimeError(f"match {args.match} isn't one of your teams' matches on {day}")
-        for c in matches:
-            state.pop(c["key"], None)  # asked for again: send it even if it went out before
+        ko = parse_time(details["general"]["matchTimeUTCDate"])
+        matches = [c for c in find_matches(users, ko - SAME_MATCH, ko + SAME_MATCH)
+                   if str(c.get("fotmob_id")) == str(args.match)]
+        plan = [(c, [u for u in users if u["ids"] & c["teams"]]) for c in matches]
+        if not any(r for _, r in plan):
+            raise RuntimeError(f"match {args.match} isn't a match of a followed team")
+        for c, rec in plan:  # asked for again: send it even if it went out before
+            st = state_entry(state, c)
+            for u in rec:
+                st["chats"].pop(u["chat_id"], None)
         print(f"match {args.match}: on request")
+    elif args.date:
+        day = date.fromisoformat(args.date)
+        since = min(window(u, day)[0] for u in users)
+        until = max(window(u, day)[1] for u in users)
+        matches = find_matches(users, since, until)
+        plan = [(c, [u for u in users if u["ids"] & c["teams"] and in_window(u, c["kickoff"])]) for c in matches]
+        print(f"{day}: {len(matches)} match(es) in the window")
     else:
-        if not args.dry_run:
-            clear_old_messages(cfg, tz)  # keep the chat to today's reports
-        day = date.fromisoformat(args.date) if args.date else datetime.now(tz).date()
-        matches = find_matches(cfg, day, tz)
-        print(f"{day}: {len(matches)} match(es) kicking off "
-              f"{cfg['window_start']}-{cfg['window_end']} {cfg['timezone']}")
+        active = [u for u in users if u["ids"] and delivering(u, now)]
+        print(f"{len(users)} user(s), {len(active)} at their delivery time")
+        if not active:
+            return
+        matches = find_matches(active, now - HIGHLIGHT_WAIT - timedelta(hours=12), now)
+        plan = [(c, [u for u in active if u["ids"] & c["teams"]
+                     and in_window(u, c["kickoff"]) and due(u, c["kickoff"], now)]) for c in matches]
 
     errors = []
     try:
-        for c in matches:
+        for c, recipients in plan:
+            if not recipients:
+                continue
+            if not (args.match or testing):
+                st = state.get(c["key"]) or {}
+                if all(((st.get("chats") or {}).get(u["chat_id"]) or {}).get("report") and
+                       (((st.get("chats") or {}).get(u["chat_id"]) or {}).get("videos") or
+                        ((st.get("chats") or {}).get(u["chat_id"]) or {}).get("link"))
+                       for u in recipients):
+                    continue  # everyone already has the report and the video/link
             try:
-                process(c, cfg, tz, state, persist, testing or bool(args.match), args.dry_run)
+                process(c, recipients, cfg, state, persist, testing or bool(args.match), args.dry_run)
             except Exception as e:  # one bad match shouldn't stop the others
                 errors.append(f"{c['key']}: {type(e).__name__}: {e}")
                 print(f"ERROR {errors[-1]}", file=sys.stderr)
@@ -934,9 +1109,10 @@ if __name__ == "__main__":
     except Exception as e:
         msg = redact(f"{type(e).__name__}: {e}")
         print(f"ERROR: {msg}", file=sys.stderr)
-        if "--dry-run" not in sys.argv and os.getenv("TELEGRAM_BOT_TOKEN"):
-            try:  # tell the chat, so the bot never fails silently
-                tg_send(f"⚠️ Football report failed\n<code>{escape(msg[:500])}</code>")
+        owner = os.getenv("TELEGRAM_CHAT_ID")
+        if "--dry-run" not in sys.argv and os.getenv("TELEGRAM_BOT_TOKEN") and owner:
+            try:  # tell the owner, so the bot never fails silently
+                tg_send(f"⚠️ Football report failed\n<code>{escape(msg[:500])}</code>", owner)
                 save_messages()  # so the alert is cleared tomorrow too
             except Exception:
                 pass

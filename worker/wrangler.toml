@@ -2,15 +2,19 @@ name = "football-report-bot"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
 
-# 06:55 Singapore: delete yesterday's command/reply messages, just before the reports
+# hourly at :55: clears each user's old messages an hour before their window ends
 [triggers]
-crons = ["55 22 * * *"]
+crons = ["55 * * * *"]
 
 [vars]
 GITHUB_REPO = "memeosu/football-report"
 CONFIG_PATH = "teams.json"
+MAX_USERS = "10"     # people who can use the bot, you included (waiting requests count too)
+MAX_TEAMS = "5"      # teams per person (no limit for you)
+MAX_REPORTS = "5"    # /report requests per person per day (no limit for you)
 
-# setup.ps1 fills in the id
-[[kv_namespaces]]
-binding = "MESSAGES"
-id = "1711278d3ade47bd9d5fc4107475de45"
+# users, their teams and message ids (setup.ps1 fills in the id)
+[[d1_databases]]
+binding = "DB"
+database_name = "football-report"
+database_id = "8fd53264-c8a2-4b86-885a-ec4676dfebaa"

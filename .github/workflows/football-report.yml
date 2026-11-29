@@ -2,10 +2,9 @@ name: Football report
 
 on:
   schedule:
-    # GitHub cron is UTC and runs can start 5-20 min late, hence two runs before 08:00
-    - cron: "5 23 * * *"    # 07:05 Singapore
-    - cron: "35 23 * * *"   # 07:35 Singapore (matches that finished late)
-    - cron: "5 1 * * *"     # 09:05 Singapore (videos/links that were posted late)
+    # hourly: each user gets their matches from an hour before their window ends
+    # (07:05 for an 08:00 window), and late videos up to 5 hours after
+    - cron: "5 * * * *"
   workflow_dispatch:
     inputs:
       date:
@@ -14,6 +13,10 @@ on:
         default: ""
       match:
         description: "Optional: send this FotMob match id now, whatever its kickoff (used by /report)"
+        required: false
+        default: ""
+      chat:
+        description: "Optional: only this chat id (used by /report)"
         required: false
         default: ""
       dry_run:
@@ -46,9 +49,12 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           DATE: ${{ inputs.date }}
+          BOT_API_URL: ${{ vars.BOT_API_URL }}
+          BOT_API_KEY: ${{ secrets.BOT_API_KEY }}
           MATCH: ${{ inputs.match }}
+          CHAT: ${{ inputs.chat }}
           DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
-        run: python bot.py ${DATE:+--date "$DATE"} ${MATCH:+--match "$MATCH"} $DRY_RUN
+        run: python bot.py ${DATE:+--date "$DATE"} ${MATCH:+--match "$MATCH"} ${CHAT:+--chat "$CHAT"} $DRY_RUN
 
       - name: Keep dry-run images
         if: inputs.dry_run

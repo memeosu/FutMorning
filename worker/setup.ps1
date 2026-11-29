@@ -1,51 +1,76 @@
-# One-time setup of the Telegram commands (Cloudflare Worker).
-# Run from PowerShell:  powershell -ExecutionPolicy Bypass -File worker\setup.ps1
-# Safe to run again: it redeploys and re-registers the webhook.
+# Setup (or upgrade) of the Telegram bot's Cloudflare Worker.
+# Run from PowerShell 7:  pwsh -ExecutionPolicy Bypass -File worker\setup.ps1
+# Safe to run again: it skips what is already done, redeploys, and reconnects Telegram.
+# Needs: Node.js, and the GitHub CLI (gh) logged in to the repo's account.
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
-Write-Host "`n1/6  Installing wrangler (Cloudflare's tool)..." -ForegroundColor Cyan
+function Step($n, $text) { Write-Host "`n$n/7  $text" -ForegroundColor Cyan }
+function New-Secret { $b = New-Object byte[] 24; [Security.Cryptography.RandomNumberGenerator]::Fill($b); -join ($b | ForEach-Object { $_.ToString("x2") }) }
+
+Step 1 "Installing wrangler (Cloudflare's tool)..."
 npm install --no-fund --no-audit --loglevel=error
 if ($LASTEXITCODE) { throw "npm install failed" }
 
-Write-Host "`n2/6  Logging in to Cloudflare (a browser window opens)..." -ForegroundColor Cyan
-npx wrangler login
-if ($LASTEXITCODE) { throw "login failed" }
+Step 2 "Cloudflare login..."
+npx wrangler whoami *> $null
+if ($LASTEXITCODE) {
+    npx wrangler login
+    if ($LASTEXITCODE) { throw "login failed" }
+} else { Write-Host "already logged in" }
 
-Write-Host "`n3/6  Storage for message clear-up..." -ForegroundColor Cyan
-if ((Get-Content wrangler.toml -Raw) -match "REPLACE_WITH_KV_ID") {
-    Write-Host "If wrangler asks to add the namespace to your config, answer No (this script does it)." -ForegroundColor Yellow
-    npx wrangler kv namespace create MESSAGES
-    $list = (npx wrangler kv namespace list | Out-String) | ConvertFrom-Json
-    $ns = $list | Where-Object { $_.title -match "MESSAGES$" } | Select-Object -First 1
-    if (-not $ns) { throw "couldn't find the MESSAGES namespace; run 'npx wrangler kv namespace list'" }
-    $toml = (Get-Content wrangler.toml -Raw) -replace "REPLACE_WITH_KV_ID", $ns.id
-    [IO.File]::WriteAllText("$PSScriptRoot\wrangler.toml", $toml)
-}
+Step 3 "Database for users and their teams..."
+if ((Get-Content wrangler.toml -Raw) -match "REPLACE_WITH_D1_ID") {
+    $existing = (npx wrangler d1 list --json | Out-String) | ConvertFrom-Json | Where-Object { $_.name -eq "football-report" }
+    if (-not $existing) {
+        npx wrangler d1 create football-report
+        if ($LASTEXITCODE) { throw "creating the database failed" }
+        $existing = (npx wrangler d1 list --json | Out-String) | ConvertFrom-Json | Where-Object { $_.name -eq "football-report" }
+    }
+    $id = $existing.uuid
+    if (-not $id) { throw "couldn't find the football-report database; run 'npx wrangler d1 list'" }
+    [IO.File]::WriteAllText("$PSScriptRoot\wrangler.toml", ((Get-Content wrangler.toml -Raw) -replace "REPLACE_WITH_D1_ID", $id))
+    Write-Host "database $id"
+} else { Write-Host "already set up" }
 
-Write-Host "`n4/6  Deploying the worker..." -ForegroundColor Cyan
-npx wrangler deploy
+Step 4 "Deploying the worker..."
+$out = npx wrangler deploy 2>&1 | Tee-Object -Variable log | Out-String
+Write-Host $out
 if ($LASTEXITCODE) { throw "deploy failed" }
-$url = ""
+$url = [regex]::Match($out, "https://[\w.-]+\.workers\.dev").Value
 while ($url -notmatch "^https://[\w.-]+\.workers\.dev$") {
     $url = (Read-Host "Paste the https://....workers.dev address printed above").Trim().TrimEnd("/")
 }
 
-Write-Host "`n5/6  Secrets (each is pasted straight into Cloudflare, not saved here)..." -ForegroundColor Cyan
-Write-Host "Telegram bot token (from @BotFather):" -ForegroundColor Yellow
-npx wrangler secret put TELEGRAM_BOT_TOKEN
-Write-Host "Your Telegram chat id (same as the GitHub secret TELEGRAM_CHAT_ID):" -ForegroundColor Yellow
-npx wrangler secret put TELEGRAM_CHAT_ID
-Write-Host "GitHub token (fine-grained, this repo only, Contents + Actions read/write):" -ForegroundColor Yellow
-npx wrangler secret put GITHUB_TOKEN
-$bytes = New-Object byte[] 24
-[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-$hook = -join ($bytes | ForEach-Object { $_.ToString("x2") })
-$hook | npx wrangler secret put WEBHOOK_SECRET
-if ($LASTEXITCODE) { throw "saving the secrets failed" }
+Step 5 "Secrets (pasted straight into Cloudflare, not saved here)..."
+$have = ((npx wrangler secret list --format json | Out-String) | ConvertFrom-Json).name
+if ($have -notcontains "TELEGRAM_BOT_TOKEN") {
+    Write-Host "Telegram bot token (from @BotFather):" -ForegroundColor Yellow
+    npx wrangler secret put TELEGRAM_BOT_TOKEN
+}
+if ($have -notcontains "TELEGRAM_CHAT_ID") {
+    Write-Host "Your Telegram chat id (same as the GitHub secret TELEGRAM_CHAT_ID):" -ForegroundColor Yellow
+    npx wrangler secret put TELEGRAM_CHAT_ID
+}
+if ($have -notcontains "GITHUB_TOKEN") {
+    Write-Host "GitHub token (fine-grained, this repo only, Contents + Actions read/write):" -ForegroundColor Yellow
+    npx wrangler secret put GITHUB_TOKEN
+}
+$hook = New-Secret
+$hook | npx wrangler secret put WEBHOOK_SECRET | Out-Null
+if ($LASTEXITCODE) { throw "saving WEBHOOK_SECRET failed" }
 
-Write-Host "`n6/6  Connecting Telegram to the worker..." -ForegroundColor Cyan
-Start-Sleep -Seconds 5   # let the new secrets reach the worker
+Step 6 "Linking GitHub Actions to the worker..."
+$key = New-Secret
+$key | npx wrangler secret put BOT_API_KEY | Out-Null
+if ($LASTEXITCODE) { throw "saving BOT_API_KEY failed" }
+$key | gh secret set BOT_API_KEY
+if ($LASTEXITCODE) { throw "gh secret set failed (is the GitHub CLI logged in?)" }
+gh variable set BOT_API_URL --body $url
+if ($LASTEXITCODE) { throw "gh variable set failed" }
+
+Step 7 "Creating the tables and connecting Telegram..."
+Start-Sleep -Seconds 8   # let the new secrets reach the worker
 $r = Invoke-RestMethod "$url/setup?key=$hook"
-if (-not $r.webhook) { throw "Telegram didn't accept the webhook: $($r | ConvertTo-Json -Depth 5)" }
-Write-Host "`nDone. Send /help to your bot in Telegram." -ForegroundColor Green
+if (-not $r.webhook) { throw "setup failed: $($r | ConvertTo-Json -Depth 5)" }
+Write-Host "`nDone. Send /help to your bot; friends can now send it /start." -ForegroundColor Green
