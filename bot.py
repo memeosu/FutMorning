@@ -876,6 +876,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--date", help="test with another day, YYYY-MM-DD in your time zone (no state saved)")
     ap.add_argument("--dry-run", action="store_true", help="print instead of sending")
+    ap.add_argument("--match", help="send the report and video for this FotMob match id now, "
+                                    "whatever its kickoff time (the Telegram /report command)")
     args = ap.parse_args()
     testing = bool(args.date)
 
@@ -887,19 +889,29 @@ def main():
         if not testing and not args.dry_run:
             save_state(state)
 
-    if not args.dry_run:
-        clear_old_messages(cfg, tz)  # keep the chat to today's reports
-
-    day = date.fromisoformat(args.date) if args.date else datetime.now(tz).date()
-    matches = find_matches(cfg, day, tz)
-    print(f"{day}: {len(matches)} match(es) kicking off "
-          f"{cfg['window_start']}-{cfg['window_end']} {cfg['timezone']}")
+    if args.match:
+        details = get_json(f"{FOTMOB}/matchDetails", matchId=args.match)
+        day = parse_time(details["general"]["matchTimeUTCDate"]).astimezone(tz).date()
+        cfg["window_start"], cfg["window_end"] = "00:00", "23:59:59.999999"
+        matches = [c for c in find_matches(cfg, day, tz) if str(c.get("fotmob_id")) == str(args.match)]
+        if not matches:
+            raise RuntimeError(f"match {args.match} isn't one of your teams' matches on {day}")
+        for c in matches:
+            state.pop(c["key"], None)  # asked for again: send it even if it went out before
+        print(f"match {args.match}: on request")
+    else:
+        if not args.dry_run:
+            clear_old_messages(cfg, tz)  # keep the chat to today's reports
+        day = date.fromisoformat(args.date) if args.date else datetime.now(tz).date()
+        matches = find_matches(cfg, day, tz)
+        print(f"{day}: {len(matches)} match(es) kicking off "
+              f"{cfg['window_start']}-{cfg['window_end']} {cfg['timezone']}")
 
     errors = []
     try:
         for c in matches:
             try:
-                process(c, cfg, tz, state, persist, testing, args.dry_run)
+                process(c, cfg, tz, state, persist, testing or bool(args.match), args.dry_run)
             except Exception as e:  # one bad match shouldn't stop the others
                 errors.append(f"{c['key']}: {type(e).__name__}: {e}")
                 print(f"ERROR {errors[-1]}", file=sys.stderr)

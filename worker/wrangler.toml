@@ -1,0 +1,16 @@
+name = "football-report-bot"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+# 06:55 Singapore: delete yesterday's command/reply messages, just before the reports
+[triggers]
+crons = ["55 22 * * *"]
+
+[vars]
+GITHUB_REPO = "memeosu/football-report"
+CONFIG_PATH = "teams.json"
+
+# setup.ps1 fills in the id
+[[kv_namespaces]]
+binding = "MESSAGES"
+id = "REPLACE_WITH_KV_ID"

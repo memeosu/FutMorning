@@ -12,6 +12,10 @@ on:
         description: "Optional: test with another day (YYYY-MM-DD, Singapore date)"
         required: false
         default: ""
+      match:
+        description: "Optional: send this FotMob match id now, whatever its kickoff (used by /report)"
+        required: false
+        default: ""
       dry_run:
         description: "Print to the log instead of sending to Telegram"
         type: boolean
@@ -42,8 +46,9 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           DATE: ${{ inputs.date }}
+          MATCH: ${{ inputs.match }}
           DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
-        run: python bot.py ${DATE:+--date "$DATE"} $DRY_RUN
+        run: python bot.py ${DATE:+--date "$DATE"} ${MATCH:+--match "$MATCH"} $DRY_RUN
 
       - name: Keep dry-run images
         if: inputs.dry_run
@@ -61,5 +66,6 @@ jobs:
             git config user.email "football-report-bot@users.noreply.github.com"
             for f in state.json messages.json; do if [ -f "$f" ]; then git add "$f"; fi; done
             git commit -m "update state"
+            git pull --rebase   # /follow may have changed teams.json meanwhile
             git push
           fi
