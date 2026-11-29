@@ -1,4 +1,6 @@
-# Morning football report → Telegram
+# FutMorning ⚽☕
+
+Your football, delivered to Telegram by breakfast.
 
 I follow Real Madrid from Singapore, so most of their matches kick off somewhere between 1am and 5am my time. I'm asleep for them. Every match day my morning started the same way: open FotMob for the score, scroll through the stats and player ratings, then go digging on YouTube for the highlights. It's my hobby, and it had started to feel like a chore.
 

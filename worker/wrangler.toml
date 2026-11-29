@@ -8,7 +8,7 @@ compatibility_date = "2026-11-01"
 crons = ["5 * * * *", "55 * * * *"]
 
 [vars]
-GITHUB_REPO = "memeosu/football-report"
+GITHUB_REPO = "memeosu/FutMorning"
 MAX_USERS = "10"     # people who can use the bot, you included (waiting requests count too)
 MAX_TEAMS = "5"      # teams per person (no limit for you)
 MAX_REPORTS = "5"    # /report requests per person per day (no limit for you)
