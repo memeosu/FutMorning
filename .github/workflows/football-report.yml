@@ -1,10 +1,9 @@
 name: Football report
 
+# No schedule here: the Cloudflare Worker checks hourly and starts this run only
+# when someone's morning delivery is due and something is still to send (an hour
+# before their window ends, until 5 hours after). /report starts it too.
 on:
-  schedule:
-    # hourly: each user gets their matches from an hour before their window ends
-    # (07:05 for an 08:00 window), and late videos up to 5 hours after
-    - cron: "5 * * * *"
   workflow_dispatch:
     inputs:
       date:
@@ -25,7 +24,7 @@ on:
         default: false
 
 permissions:
-  contents: write            # lets the job commit state.json
+  contents: write            # only used without the Worker, to commit state.json
 
 concurrency:
   group: football-report

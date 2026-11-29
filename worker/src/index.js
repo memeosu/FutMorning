@@ -5,8 +5,10 @@
 // teams, time zone and morning window, kept in a D1 database.
 //
 // Telegram pushes each message to /telegram (a webhook), so replies are instant.
-// The heavy work (images, video) runs on GitHub Actions, which reads the users
-// from /api/users and reports the messages it sent to /api/messages.
+// The heavy work (images, video) runs on GitHub Actions. The Worker starts it
+// only when someone's morning delivery is due and something is still to send;
+// the run reads users from /api/users, keeps what it sent in /api/state, and
+// reports message ids to /api/messages so they can be cleared.
 //
 // Secrets: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (owner), WEBHOOK_SECRET, GITHUB_TOKEN, BOT_API_KEY
 // Vars:    GITHUB_REPO, CONFIG_PATH, MAX_USERS, MAX_TEAMS, MAX_REPORTS
@@ -20,7 +22,16 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS users (chat_id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', tz TEXT NOT NULL DEFAULT 'Asia/Singapore', window_start TEXT NOT NULL DEFAULT '01:00', window_end TEXT NOT NULL DEFAULT '08:00', clear_days INTEGER NOT NULL DEFAULT 1, reports_day TEXT NOT NULL DEFAULT '', reports_count INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS follows (chat_id TEXT NOT NULL, fotmob INTEGER NOT NULL, name TEXT NOT NULL, espn INTEGER, youtube TEXT NOT NULL DEFAULT '[]', PRIMARY KEY (chat_id, fotmob))`,
   `CREATE TABLE IF NOT EXISTS messages (chat_id TEXT NOT NULL, message_id INTEGER NOT NULL, t INTEGER NOT NULL, PRIMARY KEY (chat_id, message_id))`,
+  // per match: what each chat was sent and reusable Telegram file ids (written by bot.py)
+  `CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL, t INTEGER NOT NULL)`,
 ];
+
+let schemaReady = false;
+async function ensureSchema(env) {
+  if (schemaReady) return;
+  await env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s)));
+  schemaReady = true;
+}
 
 const COMMANDS = [
   ["next", "Next match"],
@@ -63,6 +74,7 @@ const limits = (env) => ({
 
 export default {
   async fetch(request, env, ctx) {
+    await ensureSchema(env);
     const url = new URL(request.url);
     if (url.pathname === "/telegram" && request.method === "POST") {
       if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.WEBHOOK_SECRET) {
@@ -77,6 +89,20 @@ export default {
         return new Response("forbidden", { status: 403 });
       }
       if (url.pathname === "/api/users") return Response.json({ users: await apiUsers(env) });
+      if (url.pathname === "/api/state" && request.method === "GET") {
+        const since = Number(url.searchParams.get("since")) || 0;
+        const { results } = await env.DB.prepare("SELECT key, value FROM state WHERE t >= ?").bind(since).all();
+        return Response.json({ entries: Object.fromEntries(results.map((r) => [r.key, JSON.parse(r.value)])) });
+      }
+      if (url.pathname === "/api/state" && request.method === "POST") {
+        const { entries = {} } = await request.json();
+        const rows = Object.entries(entries);
+        if (rows.length) {
+          await env.DB.batch(rows.map(([key, v]) => env.DB.prepare("INSERT OR REPLACE INTO state (key, value, t) VALUES (?, ?, ?)")
+            .bind(key, JSON.stringify(v), Date.parse(v.kickoff) || Date.now())));
+        }
+        return Response.json({ ok: true, stored: rows.length });
+      }
       if (url.pathname === "/api/messages" && request.method === "POST") {
         const { messages = [] } = await request.json();
         await rememberMany(env, messages);
@@ -91,7 +117,9 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(clearOld(env));
+    await ensureSchema(env);
+    const job = event.cron === "5 * * * *" ? maybeStartRun(env) : clearOld(env);
+    ctx.waitUntil(job.catch((e) => console.log(event.cron, "failed", e.stack || e)));
   },
 };
 
@@ -120,7 +148,6 @@ async function send(env, chat, text, extra = {}) {
 }
 
 async function setup(origin, env) {
-  await env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s)));
   const webhook = await tg(env, "setWebhook", {
     url: `${origin}/telegram`,
     secret_token: env.WEBHOOK_SECRET,
@@ -262,6 +289,52 @@ async function clearOld(env, now = Date.now()) {
     await env.DB.prepare("DELETE FROM messages WHERE chat_id = ? AND t < ?").bind(u.chat_id, cutoff).run();
   }
   await env.DB.prepare("DELETE FROM messages WHERE t < ?").bind(now - 3 * DAY).run(); // removed users, old rows
+  await env.DB.prepare("DELETE FROM state WHERE t < ?").bind(now - 7 * DAY).run();
+}
+
+// ------------------------------------------------- starting GitHub runs ----
+// Hourly at :05. A run is started only if some user is in their delivery
+// period (an hour before their window ends, until 5 hours after) and one of
+// their teams has a match in that window that they haven't fully had yet
+// (report, plus the video or YouTube link). Most hours nothing is started.
+async function maybeStartRun(env, now = Date.now(), dispatch = true) {
+  const { results: users } = await env.DB.prepare("SELECT * FROM users WHERE status = 'active'").all();
+  const { results: follows } = await env.DB.prepare("SELECT chat_id, fotmob FROM follows").all();
+  const { results: rows } = await env.DB.prepare("SELECT key, value FROM state WHERE t >= ?").bind(now - 3 * DAY).all();
+  const state = Object.fromEntries(rows.map((r) => [r.key, JSON.parse(r.value)]));
+  const pending = [];
+  for (const u of users) {
+    const teams = follows.filter((f) => f.chat_id === u.chat_id).map((f) => f.fotmob);
+    for (const back of [0, 1]) { // today and, for late windows, yesterday
+      const day = startOfDay(now, u.tz) - back * DAY;
+      const start = day + toMin(u.window_start) * 60e3, end = day + toMin(u.window_end) * 60e3;
+      if (!(end - 3600e3 <= now && now < end + 5 * 3600e3)) continue;
+      for (const id of teams) {
+        const d = await fotmobTeam(id).catch(() => null);
+        if (!d) { pending.push(`${u.chat_id}: FotMob unreachable for ${id}`); continue; }
+        for (const f of fixtures(d)) {
+          const ko = Date.parse(f.status?.utcTime);
+          if (f.status?.cancelled || !(start <= ko && ko < end)) continue;
+          const got = state[matchKey(ko, f.id)]?.chats?.[u.chat_id] || {};
+          if (!(got.report && ((got.videos || []).length || got.link))) pending.push(`${u.chat_id}: ${f.home.name} v ${f.away.name}`);
+        }
+      }
+    }
+  }
+  if (!pending.length) return { started: false, pending };
+  console.log("starting run for", pending.join("; "));
+  if (dispatch) {
+    await gh(env, `/actions/workflows/football-report.yml/dispatches`, {
+      method: "POST", body: JSON.stringify({ ref: "main", inputs: {} }),
+    });
+  }
+  return { started: true, pending };
+}
+
+// same key bot.py uses: kickoff (UTC) + FotMob match id
+function matchKey(ms, id) {
+  const iso = new Date(ms).toISOString(); // 2026-11-28T20:00:00.000Z
+  return `${iso.slice(0, 4)}${iso.slice(5, 7)}${iso.slice(8, 10)}T${iso.slice(11, 13)}${iso.slice(14, 16)}-${id}`;
 }
 
 // ------------------------------------------------------------ commands ----
@@ -721,4 +794,4 @@ function until(d) {
 }
 
 // exported for the local test
-export const _test = { clearOld, findTimezone, shortName, startOfDay, SCHEMA };
+export const _test = { clearOld, maybeStartRun, matchKey, findTimezone, shortName, startOfDay, SCHEMA };

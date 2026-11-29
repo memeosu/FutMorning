@@ -2,9 +2,10 @@ name = "football-report-bot"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
 
-# hourly at :55: clears each user's old messages an hour before their window ends
+# :05 starts the GitHub run when someone's morning delivery is due;
+# :55 clears each user's old messages an hour before their window ends
 [triggers]
-crons = ["55 * * * *"]
+crons = ["5 * * * *", "55 * * * *"]
 
 [vars]
 GITHUB_REPO = "memeosu/football-report"

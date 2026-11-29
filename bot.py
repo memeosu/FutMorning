@@ -11,7 +11,8 @@ Data: FotMob (report), ESPN (video clips, and a stats-only report if FotMob
 fails), YouTube channel RSS (highlights link). No API keys needed.
 Env vars: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (the owner)
 Optional: BOT_API_URL + BOT_API_KEY (the Cloudflare Worker: many users, each with
-own teams/time zone), CONFIG_FILE (teams.json), STATE_FILE (state.json)
+own teams/time zone; what was sent is kept there too), CONFIG_FILE (teams.json),
+STATE_FILE (state.json, only without the Worker)
 Standard library only; ffmpeg is used (and installed on GitHub if missing)
 only when a video is over Telegram's 50 MB upload limit.
 """
@@ -775,7 +776,14 @@ def load_config():
     return cfg
 
 
+_touched = set()  # matches whose state changed this run (saved to the Worker)
+
+
 def load_state():
+    """With the Worker, state lives in its database; otherwise in state.json."""
+    if BOT_API:
+        since = int((datetime.now(timezone.utc) - timedelta(days=4)).timestamp() * 1000)
+        return api(f"/api/state?since={since}")["entries"]
     try:
         return json.loads(STATE_FILE.read_text(encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError):
@@ -783,6 +791,11 @@ def load_state():
 
 
 def save_state(state):
+    if BOT_API:
+        changed = {k: state[k] for k in _touched if k in state}
+        if changed:
+            api("/api/state", {"entries": changed})
+        return
     keep = dict(sorted(state.items(), key=lambda kv: kv[1].get("kickoff", ""))[-60:])
     STATE_FILE.write_text(json.dumps(keep, indent=2) + "\n", encoding="utf-8")
 
@@ -802,6 +815,7 @@ def state_entry(state, c):
                                      "videos": v.get("videos_sent", [])}
         state[c["key"]] = entry
     st = state[c["key"]]
+    _touched.add(c["key"])
     st.setdefault("chats", {})
     st.setdefault("files", {})
     return st

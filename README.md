@@ -7,7 +7,7 @@ Runs free on GitHub Actions (your PC can be off), no API keys needed. Every morn
 3. **Highlights video** played right in Telegram (from ESPN, shrunk under Telegram's 50 MB limit when needed)
 4. **YouTube highlights link** instead, when ESPN has no video for that match
 
-Runs hourly; with the default window everything arrives at 07:05, and videos posted late follow at 08:05-12:05. Each item is sent once to each person: `state.json` keeps track.
+With the default window everything arrives at 07:05, and videos posted late follow at 08:05-12:05. Each item is sent once to each person.
 
 ## Where the data comes from
 
@@ -54,7 +54,7 @@ Change a number, then run `npx wrangler deploy` in `worker/`. `/users` (only for
 
 Add a team name to ask about any team: `/table Arsenal`, `/next Barcelona`. Each person's commands, replies and reports are deleted the next morning, an hour before their window ends.
 
-**How it fits together.** The workflow runs hourly. Each user gets their matches from an hour before their window ends (07:05 for 08:00) and late videos for 5 hours after. Each match is built once; the video is uploaded to Telegram once and sent to every other follower by its Telegram file id, so more friends cost almost nothing. Users and teams are in a Cloudflare D1 database; GitHub reads them from the Worker using `BOT_API_URL` (variable) and `BOT_API_KEY` (secret). `teams.json` keeps the shared settings (aliases, short names, league channels); its `teams` list is only used to set up your own account the first time, or if the Worker isn't set up.
+**How it fits together.** The Worker checks every hour and starts the GitHub workflow only when someone is in their delivery time (an hour before their window ends, until 5 hours after) and one of their matches still lacks the report or the video/link. On days without a match nothing runs at all, so it uses only a few GitHub minutes a month. Each match is built once; the video is uploaded to Telegram once and sent to every other follower by its Telegram file id, so more friends cost almost nothing. Users, teams, what each person was sent, and message ids are all in a Cloudflare D1 database, so the bot never commits to the repo; GitHub reaches them through the Worker using `BOT_API_URL` (variable) and `BOT_API_KEY` (secret). `teams.json` keeps the shared settings (aliases, short names, league channels); its `teams` list is only used to set up your own account the first time, or if the Worker isn't set up.
 
 **Setup** (once, about 5 minutes):
 
@@ -70,7 +70,7 @@ Add a team name to ask about any team: `/table Arsenal`, `/next Barcelona`. Each
    ```
    It is safe to run again: it skips what's done, redeploys and reconnects Telegram.
 
-Free plan limits (100,000 requests and 5 million database reads a day) are far above what a group of friends uses. GitHub's 2,000 free minutes a month (private repo) cover the hourly runs: most finish in under a minute. Logs: `npx wrangler tail` in `worker/`.
+Free plan limits (100,000 requests and 5 million database reads a day) are far above what a group of friends uses. GitHub's 2,000 free minutes a month (per account, shared by all your private repos) are hardly touched: a match morning takes a few runs of 1-3 minutes. Logs: `npx wrangler tail` in `worker/`.
 
 ## Adding a team
 
