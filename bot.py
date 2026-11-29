@@ -368,15 +368,26 @@ def save_state(state):
     STATE_FILE.write_text(json.dumps(keep, indent=2) + "\n", encoding="utf-8")
 
 
+def seasons_for(day):
+    """API-Football names a season by the year it starts (2026/27 -> 2026).
+
+    From January to June a European season started last year, while
+    calendar-year leagues (MLS, J-League...) are in this year's, so try both.
+    """
+    return [day.year] if day.month >= 7 else [day.year - 1, day.year]
+
+
 def fixtures_in_window(cfg, day, tz):
     start = time.fromisoformat(cfg["window_start"])
     end = time.fromisoformat(cfg["window_end"])
     found = {}
     for team in cfg["teams"]:
-        for fx in api_get("fixtures", team=team["id"], date=day.isoformat(), timezone=cfg["timezone"]):
-            ko = kickoff_of(fx).astimezone(tz)
-            if ko.date() == day and start <= ko.time() < end:
-                found[fx["fixture"]["id"]] = fx  # keyed by id: a derby is reported once
+        for season in seasons_for(day):
+            for fx in api_get("fixtures", team=team["id"], season=season,
+                              date=day.isoformat(), timezone=cfg["timezone"]):
+                ko = kickoff_of(fx).astimezone(tz)
+                if ko.date() == day and start <= ko.time() < end:
+                    found[fx["fixture"]["id"]] = fx  # keyed by id: a derby is reported once
     return sorted(found.values(), key=kickoff_of)
 
 
