@@ -1,0 +1,57 @@
+name: Football report
+
+on:
+  schedule:
+    # GitHub cron is UTC and runs can start 5-20 min late, hence two runs before 08:00
+    - cron: "5 23 * * *"    # 07:05 Singapore
+    - cron: "35 23 * * *"   # 07:35 Singapore (matches that finished late)
+    - cron: "5 1 * * *"     # 09:05 Singapore (highlights that were uploaded late)
+  workflow_dispatch:
+    inputs:
+      fixture:
+        description: "Optional: test with one API-Football fixture id"
+        required: false
+        default: ""
+      date:
+        description: "Optional: test with another day (YYYY-MM-DD, Singapore date)"
+        required: false
+        default: ""
+      dry_run:
+        description: "Print to the log instead of sending to Telegram"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write            # lets the job commit state.json
+
+concurrency:
+  group: football-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest   # has python3 built in; the bot needs no packages
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run bot
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+          FIXTURE: ${{ inputs.fixture }}
+          DATE: ${{ inputs.date }}
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: python3 bot.py ${FIXTURE:+--fixture "$FIXTURE"} ${DATE:+--date "$DATE"} $DRY_RUN
+
+      - name: Save state
+        if: always()         # keep what was sent even if one match errored
+        run: |
+          if [ -f state.json ] && [ -n "$(git status --porcelain state.json)" ]; then
+            git config user.name "football-report-bot"
+            git config user.email "football-report-bot@users.noreply.github.com"
+            git add state.json
+            git commit -m "update state"
+            git push
+          fi

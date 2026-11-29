@@ -1,0 +1,23 @@
+{
+  "timezone": "Asia/Singapore",
+  "window_start": "01:00",
+  "window_end": "08:00",
+  "teams": [
+    {
+      "id": 541,
+      "name": "Real Madrid",
+      "youtube": ["UCWV3obpZVGgJ3j9FVhEjF2Q"]
+    }
+  ],
+  "league_channels": {},
+  "aliases": {
+    "Barcelona": ["Barca"],
+    "Atletico Madrid": ["Atleti"],
+    "Tottenham": ["Spurs"],
+    "Manchester United": ["Man Utd"],
+    "Manchester City": ["Man City"],
+    "Paris Saint Germain": ["PSG"],
+    "Bayern München": ["Bayern Munich"],
+    "Inter": ["Internazionale"]
+  }
+}
