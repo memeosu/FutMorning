@@ -2,23 +2,28 @@
 """Morning football report -> Telegram.
 
 For every team in teams.json, finds today's matches that kicked off inside the
-morning window (default 01:00-08:00 local time) and, once each one is finished,
-sends:
-  1. Final score, goal/key-moment timeline, team stats, player ratings
-  2. The highlights link (in the same message if it is already on YouTube,
-     otherwise as a follow-up on a later run)
+morning window (default 01:00-08:00 local time) and, once each is finished, sends:
+  1. Score, timeline, team stats (xG, big chances...), FotMob player ratings
+  2. The highlights video itself (from ESPN, shrunk to fit Telegram if needed)
+  3. The official YouTube highlights link, when there's no video
 
-Data: API-Football (v3.football.api-sports.io), highlights: YouTube channel RSS.
-Env vars: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, API_FOOTBALL_KEY
+Data: FotMob (report), ESPN (video clips, and a stats-only report if FotMob
+fails), YouTube channel RSS (highlights link). No API keys needed.
+Env vars: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
 Optional: CONFIG_FILE (teams.json), STATE_FILE (state.json)
-Standard library only, so the workflow needs no pip install.
+Standard library only; ffmpeg is used (and installed on GitHub if missing)
+only when a video is over Telegram's 50 MB upload limit.
 """
 import argparse
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unicodedata
+import uuid
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, time, timedelta, timezone
 from html import escape
@@ -28,13 +33,17 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
-API = "https://v3.football.api-sports.io"
+FOTMOB = "https://www.fotmob.com/api/data"
+ESPN = "https://site.api.espn.com/apis/site/v2/sports/soccer/all"
+UA = "football-report/2.0"
 CONFIG_FILE = Path(os.getenv("CONFIG_FILE", "teams.json"))
 STATE_FILE = Path(os.getenv("STATE_FILE", "state.json"))
 
-FINISHED = {"FT", "AET", "PEN", "AWD", "WO"}
-HIGHLIGHT_WAIT = timedelta(hours=30)  # stop looking for the video after this
-TG_LIMIT = 3900  # Telegram's hard limit is 4096 characters per message
+HIGHLIGHT_WAIT = timedelta(hours=30)  # stop looking for video/link after this
+SAME_MATCH = timedelta(minutes=30)    # FotMob and ESPN kickoff times may differ slightly
+TG_LIMIT = 3900                       # Telegram text limit is 4096 characters
+TG_VIDEO_LIMIT = 49 * 1024 * 1024     # bots may upload up to 50 MB
+TARGET_VIDEO = 44 * 1024 * 1024       # what we aim for when shrinking
 
 # words that carry no identity when matching a team name to a video title
 STOP = {"real", "madrid", "fc", "cf", "cd", "ud", "rcd", "sd", "afc", "sc", "ac",
@@ -45,40 +54,40 @@ BAD_WORDS = {"femenino", "women", "womens", "castilla", "juvenil", "u19", "u21",
 
 
 # ---------------------------------------------------------------- HTTP ----
-def http(url, *, params=None, headers=None, body=None):
+def http(url, *, params=None, headers=None, data=None, timeout=30):
     if params:
         url = f"{url}?{urlencode(params)}"
-    hdrs = {"User-Agent": "football-report-bot/1.0", **(headers or {})}
-    data = None
-    if body is not None:
-        data = json.dumps(body).encode("utf-8")
-        hdrs["Content-Type"] = "application/json"
+    hdrs = {"User-Agent": UA, **(headers or {})}
     try:
-        with urlopen(Request(url, data=data, headers=hdrs), timeout=30) as r:
-            return r.read().decode("utf-8")
+        with urlopen(Request(url, data=data, headers=hdrs), timeout=timeout) as r:
+            return r.read()
     except HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:200]
         host = url.split("?")[0].split("/bot")[0]  # never include the bot token
         raise RuntimeError(f"HTTP {e.code} from {host}: {detail}") from None
 
 
-def api_get(path, **params):
-    data = json.loads(http(f"{API}/{path}", params=params,
-                           headers={"x-apisports-key": os.environ["API_FOOTBALL_KEY"]}))
-    if data.get("errors"):
-        raise RuntimeError(f"API-Football error on /{path}: {data['errors']}")
-    return data["response"]
+def get_json(url, **params):
+    return json.loads(http(url, params=params))
+
+
+def download(url, path, max_bytes=400 * 1024 * 1024):
+    with urlopen(Request(url, headers={"User-Agent": UA}), timeout=120) as r, open(path, "wb") as f:
+        total = 0
+        while chunk := r.read(1 << 20):
+            total += len(chunk)
+            if total > max_bytes:
+                raise RuntimeError("video too large to download")
+            f.write(chunk)
+
+
+def parse_time(s):
+    return datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(timezone.utc)
 
 
 # ------------------------------------------------------------- helpers ----
-def minute(ev):
-    t = ev["time"]
-    extra = t.get("extra")
-    return f"{t['elapsed']}+{extra}'" if extra else f"{t['elapsed']}'"
-
-
-def fmt_num(v):
-    return "-" if v is None else str(v)
+def minute_str(elapsed, extra=None):
+    return f"{elapsed}+{extra}'" if extra else f"{elapsed}'"
 
 
 def to_float(v):
@@ -88,162 +97,271 @@ def to_float(v):
         return None
 
 
-def kickoff_of(fx):
-    return datetime.fromisoformat(fx["fixture"]["date"])
+def new_match(**kw):
+    m = {"finished": False, "status": "FT", "pens": None, "league": "", "round": "",
+         "timeline": [], "stats": [], "ratings": [], "motm": None, "fotmob_league": None}
+    m.update(kw)
+    return m
 
 
-# ------------------------------------------------------------ timeline ----
-def build_timeline(events, home_id, home_name, away_name, final_h, final_a):
-    """Chronological goals + key moments with running score.
+# ------------------------------------------------------------- FotMob ----
+FOTMOB_STATS = [
+    ("Possession", "BallPossesion"),
+    ("xG", "expected_goals"),
+    ("Shots", "total_shots"),
+    ("On target", "ShotsOnTarget"),
+    ("Big chances", "big_chance"),
+    ("Big ch. miss", "big_chance_missed_title"),
+    ("Passes", "accurate_passes"),
+    ("Corners", "corners"),
+    ("Fouls", "fouls"),
+    ("Offsides", "Offsides"),
+    ("Saves", "keeper_saves"),
+    ("Yellows", "yellow_cards"),
+    ("Reds", "red_cards"),
+]
 
-    Shootout kicks are left out (the shootout result is in the header).
-    Own-goal team attribution differs between data sources, so try both
-    readings and keep the one that reproduces the real final score.
-    """
-    events = [ev for ev in events if "shootout" not in (ev.get("comments") or "").lower()]
+
+def fotmob_fixtures(team):
+    data = get_json(f"{FOTMOB}/teams", id=team["fotmob"])
+    out = []
+    for fx in data["fixtures"]["allFixtures"]["fixtures"]:
+        st = fx.get("status") or {}
+        if st.get("cancelled") or not st.get("utcTime"):
+            continue
+        out.append({"kickoff": parse_time(st["utcTime"]), "fotmob_id": fx["id"]})
+    return out
+
+
+def from_fotmob(d, followed_ids):
+    header, general = d["header"], d["general"]
+    status = header["status"]
+    (home, away) = header["teams"][:2]
+    reason = (status.get("reason") or {})
+    short, long_ = reason.get("short", ""), reason.get("long", "").lower()
+    events = (((d.get("content") or {}).get("matchFacts") or {}).get("events") or {}).get("events") or []
+
+    pens = None
+    for e in events:
+        if e.get("isPenaltyShootoutEvent") and e.get("penShootoutScore"):
+            pens = tuple(e["penShootoutScore"])
+    status_code = ("PEN" if pens or "pen" in long_ or short.lower() in ("pen", "ap")
+                   else "AET" if "extra" in long_ or short.lower() in ("aet", "ae") else "FT")
+
+    names = {True: home["name"], False: away["name"]}
+    timeline, prev = [], (0, 0)
+    for e in events:
+        if e.get("isPenaltyShootoutEvent"):
+            continue
+        typ = e.get("type", "")
+        when = minute_str(e.get("time"), e.get("overloadTime"))
+        who = escape(e.get("nameStr") or (e.get("player") or {}).get("name") or "?")
+        side = names[bool(e.get("isHome"))]
+        if typ == "Goal":
+            ns = e.get("newScore") or [e.get("homeScore"), e.get("awayScore")]
+            if None in ns:
+                continue
+            ns = (int(ns[0]), int(ns[1]))
+            scorer_side = home["name"] if ns[0] > prev[0] else away["name"]
+            prev = ns
+            desc = (e.get("goalDescription") or "").lower()
+            tag = " (OG)" if e.get("ownGoal") else " (pen)" if "penalty" in desc else ""
+            assist = e.get("assistInput")
+            extra = f", assist {escape(assist)}" if assist and not e.get("ownGoal") else ""
+            timeline.append(f"⚽ {when} <b>{who}</b>{tag}{extra} · {escape(scorer_side)} · {ns[0]}–{ns[1]}")
+        elif "miss" in typ.lower() and "pen" in typ.lower():
+            timeline.append(f"❌ {when} Penalty missed: {who} ({escape(side)})")
+        elif typ == "Card" and e.get("card") in ("Red", "YellowRed"):
+            note = " (2nd yellow)" if e.get("card") == "YellowRed" else ""
+            timeline.append(f"🟥 {when} {who}{note} ({escape(side)})")
+        elif typ == "VAR":
+            decision = ", ".join(((e.get("VAR") or {}).get("decision") or {}).get("value") or [])
+            if decision:
+                timeline.append(f"📺 {when} VAR: {escape(decision)} ({escape(side)})")
+
+    stats = []
+    groups = ((((d.get("content") or {}).get("stats") or {}).get("Periods") or {}).get("All") or {}).get("stats") or []
+    by_key = {}
+    for g in groups:
+        for s in g.get("stats") or []:
+            vals = s.get("stats")
+            if s.get("key") and isinstance(vals, list) and len(vals) == 2 and s["key"] not in by_key:
+                by_key[s["key"]] = vals
+    for label, key in FOTMOB_STATS:
+        if key in by_key:
+            h, a = by_key[key]
+            if key == "BallPossesion":
+                h, a = f"{h}%", f"{a}%"
+            stats.append((label, h, a))
+
+    by_team = {}
+    for p in ((d.get("content") or {}).get("playerStats") or {}).values():
+        try:
+            r = p["stats"][0]["stats"]["FotMob rating"]["stat"]["value"]
+        except (KeyError, IndexError, TypeError):
+            continue
+        if to_float(r) is not None:
+            by_team.setdefault(p.get("teamId"), []).append((p.get("name", "?"), to_float(r)))
+    ratings = []
+    for t in (home, away):
+        rated = sorted(by_team.get(t["id"], []), key=lambda x: -x[1])
+        if rated:
+            ratings.append((t["name"], t["id"] in followed_ids, rated))
+    motm = None
+    pom = ((d.get("content") or {}).get("matchFacts") or {}).get("playerOfTheMatch") or {}
+    if pom:
+        name = (pom.get("name") or {}).get("fullName") if isinstance(pom.get("name"), dict) else pom.get("name")
+        motm = (name, to_float((pom.get("rating") or {}).get("num")))
+
+    rnd = str(general.get("leagueRoundName") or "")
+    return new_match(
+        source="FotMob",
+        finished=bool(status.get("finished")) and not status.get("cancelled"),
+        status=status_code, pens=pens,
+        kickoff=parse_time(general["matchTimeUTCDate"]),
+        home={"name": home["name"], "score": int(home.get("score") or 0), "followed": home["id"] in followed_ids},
+        away={"name": away["name"], "score": int(away.get("score") or 0), "followed": away["id"] in followed_ids},
+        league=general.get("leagueName", ""), round=f"Round {rnd}" if rnd.isdigit() else rnd,
+        timeline=timeline, stats=stats, ratings=ratings, motm=motm,
+        fotmob_league=general.get("parentLeagueId") or general.get("leagueId"),
+    )
+
+
+# --------------------------------------------------------------- ESPN ----
+ESPN_STATS = [
+    ("Possession", "possessionPct"),
+    ("Shots", "totalShots"),
+    ("On target", "shotsOnTarget"),
+    ("Passes", "accuratePasses"),
+    ("Corners", "wonCorners"),
+    ("Fouls", "foulsCommitted"),
+    ("Offsides", "offsides"),
+    ("Saves", "saves"),
+    ("Yellows", "yellowCards"),
+    ("Reds", "redCards"),
+]
+
+
+def espn_fixtures(team):
+    data = get_json(f"{ESPN}/teams/{team['espn']}/schedule")
+    return [{"kickoff": parse_time(e["date"]), "espn_id": e["id"]} for e in data.get("events", [])]
+
+
+def from_espn(s, followed_ids):
+    comp = s["header"]["competitions"][0]
+    sides = {c["homeAway"]: c for c in comp["competitors"]}
+    home, away = sides["home"], sides["away"]
+    st = comp["status"]["type"]
+    name = st.get("name", "")
+    pens = None
+    if home.get("shootoutScore") is not None and away.get("shootoutScore") is not None:
+        pens = (int(home["shootoutScore"]), int(away["shootoutScore"]))
+    status_code = "PEN" if pens or "PEN" in name else "AET" if "AET" in name or "EXTRA" in name else "FT"
+    gh, ga = int(home.get("score") or 0), int(away.get("score") or 0)
+    hid, hname, aname = home["team"]["id"], home["team"]["displayName"], away["team"]["displayName"]
+
+    events = [k for k in s.get("keyEvents") or [] if not k.get("shootout")]
 
     def run(og_credit_event_team):
         h = a = 0
         lines = []
-        for ev in events:
-            typ, det = ev.get("type"), ev.get("detail") or ""
-            team = ev.get("team") or {}
-            name = (ev.get("player") or {}).get("name") or "?"
-            when = minute(ev)
-            if typ == "Goal" and det == "Missed Penalty":
-                lines.append(f"❌ {when} Penalty missed: {escape(name)} ({escape(team.get('name', ''))})")
-            elif typ == "Goal":
-                home_side = team.get("id") == home_id
-                if det == "Own Goal" and not og_credit_event_team:
+        for k in events:
+            typ = (k.get("type") or {}).get("text", "")
+            parts = [p["athlete"]["displayName"] for p in k.get("participants") or [] if p.get("athlete")]
+            who = escape(parts[0]) if parts else "?"
+            when = (k.get("clock") or {}).get("displayValue", "")
+            team = (k.get("team") or {})
+            side = hname if team.get("id") == hid else aname
+            if k.get("scoringPlay"):
+                home_side = team.get("id") == hid
+                og = "own goal" in typ.lower()
+                if og and not og_credit_event_team:
                     home_side = not home_side
-                if home_side:
-                    h += 1
-                else:
-                    a += 1
-                tag = " (pen)" if det == "Penalty" else " (OG)" if det == "Own Goal" else ""
-                assist = (ev.get("assist") or {}).get("name")
-                extra = f", assist {escape(assist)}" if assist else ""
-                scoring_team = home_name if home_side else away_name
-                lines.append(
-                    f"⚽ {when} <b>{escape(name)}</b>{tag}{extra} · {escape(scoring_team)} · {h}–{a}"
-                )
-            elif typ == "Card" and ("Red" in det or "Second Yellow" in det):
-                lines.append(f"🟥 {when} {escape(name)} ({escape(team.get('name', ''))})")
-            elif typ == "Var":
-                lines.append(f"📺 {when} VAR: {escape(det)} ({escape(team.get('name', ''))})")
-        return h, a, lines
+                h, a = (h + 1, a) if home_side else (h, a + 1)
+                tag = " (OG)" if og else " (pen)" if "penalty" in typ.lower() else ""
+                extra = f", assist {escape(parts[1])}" if len(parts) > 1 and not og else ""
+                lines.append(f"⚽ {when} <b>{who}</b>{tag}{extra} · {escape(hname if home_side else aname)} · {h}–{a}")
+            elif "penalty" in typ.lower() and ("miss" in typ.lower() or "saved" in typ.lower()):
+                lines.append(f"❌ {when} Penalty missed: {who} ({escape(side)})")
+            elif typ == "Red Card":
+                lines.append(f"🟥 {when} {who} ({escape(side)})")
+        return (h, a), lines
 
-    h, a, lines = run(False)
-    if (h, a) != (final_h, final_a):
-        h2, a2, lines2 = run(True)
-        if (h2, a2) == (final_h, final_a):
-            lines = lines2
-    return lines
+    score, timeline = run(False)
+    if score != (gh, ga):
+        score2, timeline2 = run(True)
+        if score2 == (gh, ga):
+            timeline = timeline2
 
-
-# --------------------------------------------------------------- stats ----
-STAT_ROWS = [
-    ("Possession", "Ball Possession"),
-    ("xG", "expected_goals"),
-    ("Total shots", "Total Shots"),
-    ("On target", "Shots on Goal"),
-    ("Shots in box", "Shots insidebox"),
-    ("Blocked", "Blocked Shots"),
-    ("Corners", "Corner Kicks"),
-    ("Passes", "Total passes"),
-    ("Pass accuracy", "Passes %"),
-    ("Fouls", "Fouls"),
-    ("Offsides", "Offsides"),
-    ("Saves", "Goalkeeper Saves"),
-    ("Yellow cards", "Yellow Cards"),
-    ("Red cards", "Red Cards"),
-]
-
-
-def build_stats_table(stats, home_id):
-    by_team = {t["team"]["id"]: {s["type"]: s["value"] for s in t["statistics"]} for t in stats}
-    if home_id not in by_team or len(by_team) < 2:
-        return ""
-    home = by_team[home_id]
-    away = next(v for k, v in by_team.items() if k != home_id)
-    rows = []
-    for label, key in STAT_ROWS:
-        hv, av = home.get(key), away.get(key)
-        if hv is None and av is None:
+    stats = []
+    box = {t["team"]["id"]: {x["name"]: x.get("displayValue") for x in t.get("statistics", [])}
+           for t in (s.get("boxscore") or {}).get("teams", [])}
+    hs, as_ = box.get(hid, {}), box.get(away["team"]["id"], {})
+    for label, key in ESPN_STATS:
+        h, a = hs.get(key), as_.get(key)
+        if h is None and a is None:
             continue
-        rows.append(f"{fmt_num(hv):>6} │ {label:^15} │ {fmt_num(av):<6}")
-    return "<pre>" + "\n".join(rows) + "</pre>" if rows else ""
+        if key == "possessionPct":
+            h, a = f"{h}%", f"{a}%"
+        elif key == "accuratePasses":
+            def pct(side):
+                p = to_float(side.get("passPct"))
+                return f" ({p * 100:.0f}%)" if p is not None else ""
+            h, a = f"{h}{pct(hs)}", f"{a}{pct(as_)}"
+        stats.append((label, h, a))
+
+    league = (s["header"].get("league") or {}).get("name") or ""
+    return new_match(
+        source="ESPN", finished=bool(st.get("completed")), status=status_code, pens=pens,
+        kickoff=parse_time(comp["date"]),
+        home={"name": hname, "score": gh, "followed": hid in followed_ids},
+        away={"name": aname, "score": ga, "followed": away["team"]["id"] in followed_ids},
+        league=league, timeline=timeline, stats=stats,
+    )
 
 
-# ------------------------------------------------------------- ratings ----
-def build_ratings(players_resp, followed_ids, top_other=3):
-    """Every rated player for followed teams, top few for the other side."""
-    teams, best = [], None
-    for team in players_resp:
-        rated = []
-        for p in team["players"]:
-            games = (p.get("statistics") or [{}])[0].get("games") or {}
-            r = to_float(games.get("rating"))
-            if r is not None:
-                rated.append((p["player"]["name"], r))
-        rated.sort(key=lambda x: -x[1])
-        if rated:
-            teams.append((team["team"], rated))
-            if best is None or rated[0][1] > best[1]:
-                best = rated[0]
-    if not teams:
-        return ""
-    teams.sort(key=lambda t: t[0]["id"] not in followed_ids)  # followed teams first
-    out = [f"🏆 Top rated: <b>{escape(best[0])}</b> {best[1]:.1f}"]
-    for team, rated in teams:
-        full = team["id"] in followed_ids
-        shown = rated if full else rated[:top_other]
-        label = f"<b>{escape(team['name'])}</b>" + ("" if full else f" (top {top_other})")
-        out.append(label + "\n" + " · ".join(f"{escape(n)} {r:.1f}" for n, r in shown))
-    return "\n".join(out)
+def espn_videos(s, kickoff, all_clips):
+    """Video sources live in a private module, not in this repo."""
+    return []
 
 
-# -------------------------------------------------------------- report ----
-def build_report(fx, events, stats, players, followed_ids, tz):
-    home, away = fx["teams"]["home"], fx["teams"]["away"]
-    gh, ga = fx["goals"]["home"] or 0, fx["goals"]["away"] or 0
-    status = fx["fixture"]["status"]["short"]
-
-    ours = [side for side in ("home", "away") if fx["teams"][side]["id"] in followed_ids]
-    if len(ours) == 1:  # result from the point of view of the team you follow
-        us, them = (gh, ga) if ours[0] == "home" else (ga, gh)
+# --------------------------------------------------------------- report ----
+def build_report(m, tz):
+    home, away = m["home"], m["away"]
+    gh, ga = home["score"], away["score"]
+    ours = [s for s in (home, away) if s["followed"]]
+    if len(ours) == 1:
+        us, them = (gh, ga) if ours[0] is home else (ga, gh)
         emoji = "✅" if us > them else "❌" if us < them else "🟰"
     else:
         emoji = "⚽"
-
-    pen = fx["score"].get("penalty") or {}
-    suffix = ""
-    if status == "AET":
-        suffix = " (after extra time)"
-    elif status == "PEN" and pen.get("home") is not None:
-        suffix = f" (pens {pen['home']}–{pen['away']})"
-
-    kickoff = kickoff_of(fx).astimezone(tz)
-    league = fx["league"]
-    head = (
+    suffix = (f" (pens {m['pens'][0]}–{m['pens'][1]})" if m["status"] == "PEN" and m["pens"]
+              else " (after extra time)" if m["status"] == "AET" else "")
+    kickoff = m["kickoff"].astimezone(tz)
+    league = " · ".join(x for x in (m["league"], m["round"]) if x)
+    parts = [
         f"{emoji} <b>{escape(home['name'])} {gh}–{ga} {escape(away['name'])}</b>{suffix}\n"
-        f"{escape(league['name'])} · {escape(str(league.get('round') or ''))}\n"
+        f"{escape(league)}\n"
         f"{kickoff.strftime('%a %d %b, %H:%M')} ({tz.key.split('/')[-1].replace('_', ' ')} time)"
-    )
-    parts = [head]
-
-    tl = build_timeline(events, home["id"], home["name"], away["name"], gh, ga)
-    if tl:
-        parts.append("<b>Timeline</b>\n" + "\n".join(tl))
-
-    table = build_stats_table(stats, home["id"])
-    if table:
-        parts.append(f"<b>Team stats</b> ({escape(home['name'])} | {escape(away['name'])})\n{table}")
-
-    ratings = build_ratings(players, followed_ids)
-    if ratings:
-        parts.append("<b>Player ratings</b> (API-Football)\n" + ratings)
-
+    ]
+    if m["timeline"]:
+        parts.append("<b>Timeline</b>\n" + "\n".join(m["timeline"]))
+    if m["stats"]:
+        rows = [f"{str(h):>9} │ {label:^12} │ {a}" for label, h, a in m["stats"]]
+        parts.append(f"<b>Team stats</b> ({escape(home['name'])} | {escape(away['name'])})\n"
+                     "<pre>" + escape("\n".join(rows)) + "</pre>")
+    if m["ratings"]:
+        out = []
+        if m["motm"] and m["motm"][0]:
+            r = f" {m['motm'][1]:.1f}" if m["motm"][1] else ""
+            out.append(f"🏆 Player of the match: <b>{escape(m['motm'][0])}</b>{r}")
+        for name, followed, rated in sorted(m["ratings"], key=lambda t: not t[1]):
+            shown = rated if followed else rated[:3]
+            label = f"<b>{escape(name)}</b>" + ("" if followed else " (top 3)")
+            out.append(label + "\n" + " · ".join(f"{escape(n)} {r:.1f}" for n, r in shown))
+        parts.append("<b>Player ratings</b> (FotMob)\n" + "\n".join(out))
+    elif m["source"] == "ESPN":
+        parts.append("<i>FotMob didn't respond, so there are no ratings or xG this time.</i>")
     return "\n\n".join(parts)
 
 
@@ -260,12 +378,7 @@ def name_tokens(name, aliases):
 
 
 def parse_highlights(xml_text, team_names, kickoff_utc, aliases):
-    """Return (title, url) of the newest highlights video for this match, or None.
-
-    A title must say highlights/resumen, must not be a women's/youth/etc video,
-    and must name every team whose name has identifying words (so "Real Madrid"
-    alone is never required, but "Getafe" is).
-    """
+    """Return (title, url) of the newest highlights video for this match, or None."""
     ns = {"a": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015"}
     root = ET.fromstring(xml_text)
     sides = [tok for tok in (name_tokens(n, aliases) for n in team_names) if tok]
@@ -284,18 +397,15 @@ def parse_highlights(xml_text, team_names, kickoff_utc, aliases):
     return None
 
 
-def find_highlights(fx, cfg):
-    followed = {t["id"]: t for t in cfg["teams"]}
-    channels = []
-    for side in ("home", "away"):
-        channels += followed.get(fx["teams"][side]["id"], {}).get("youtube", [])
-    channels += cfg.get("league_channels", {}).get(str(fx["league"]["id"]), [])
-    names = [fx["teams"]["home"]["name"], fx["teams"]["away"]["name"]]
-    kickoff = kickoff_of(fx).astimezone(timezone.utc)
-    for ch in dict.fromkeys(channels):  # de-duplicated, order kept
+def find_youtube(m, teams, cfg):
+    channels = [ch for t in teams for ch in t.get("youtube", [])]
+    if m.get("fotmob_league") is not None:
+        channels += cfg.get("league_channels", {}).get(str(m["fotmob_league"]), [])
+    names = [m["home"]["name"], m["away"]["name"]]
+    for ch in dict.fromkeys(channels):
         try:
-            xml = http("https://www.youtube.com/feeds/videos.xml", params={"channel_id": ch})
-            found = parse_highlights(xml, names, kickoff, cfg.get("aliases", {}))
+            xml = http("https://www.youtube.com/feeds/videos.xml", params={"channel_id": ch}).decode("utf-8")
+            found = parse_highlights(xml, names, m["kickoff"], cfg.get("aliases", {}))
         except Exception as e:  # a broken feed should never block the report
             print(f"  warning: YouTube feed {ch} failed: {e}")
             continue
@@ -304,9 +414,87 @@ def find_highlights(fx, cfg):
     return None
 
 
-def highlights_text(found):
-    title, url = found
-    return f"🎬 <b>Highlights</b>\n{escape(title)}\n{url}"
+# -------------------------------------------------------------- video ----
+def ensure_ffmpeg():
+    if shutil.which("ffmpeg"):
+        return
+    if os.getenv("GITHUB_ACTIONS"):  # runners allow sudo; only installed when a video needs it
+        print("  installing ffmpeg...")
+        subprocess.run("sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg",
+                       shell=True, check=True, stdout=subprocess.DEVNULL)
+    if not shutil.which("ffmpeg"):
+        raise RuntimeError("ffmpeg is needed to shrink the video but isn't installed")
+
+
+def probe(path):
+    if not shutil.which("ffprobe"):
+        return {}
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                          "stream=width,height:format=duration", "-of", "json", str(path)],
+                         capture_output=True, text=True)
+    try:
+        d = json.loads(out.stdout)
+        s = (d.get("streams") or [{}])[0]
+        return {"width": s.get("width"), "height": s.get("height"),
+                "duration": round(float(d["format"]["duration"]))}
+    except (ValueError, KeyError, TypeError):
+        return {}
+
+
+def fit_for_telegram(src, duration, workdir):
+    """Return a file under Telegram's 50 MB bot upload limit (shrinks if needed)."""
+    if src.stat().st_size <= TG_VIDEO_LIMIT:
+        return src
+    ensure_ffmpeg()
+    duration = duration or probe(src).get("duration") or 120
+    kbps = TARGET_VIDEO * 8 / 1000 / duration - 96  # leave room for audio
+    for attempt in range(3):
+        v = max(250, int(kbps * (0.8 ** attempt)))
+        height = 720 if v >= 1200 else 480
+        out = workdir / f"small{attempt}.mp4"
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src),
+             "-vf", f"scale=-2:'min({height},ih)'", "-c:v", "libx264", "-preset", "veryfast",
+             "-b:v", f"{v}k", "-maxrate", f"{int(v * 1.3)}k", "-bufsize", f"{v * 2}k",
+             "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(out)],
+            check=True)
+        print(f"  shrank video to {out.stat().st_size / 1e6:.1f} MB ({v} kbps)")
+        if out.stat().st_size <= TG_VIDEO_LIMIT:
+            return out
+    raise RuntimeError("couldn't get the video under 50 MB")
+
+
+def multipart(fields, file_field, file_path):
+    boundary = uuid.uuid4().hex
+    body = bytearray()
+    for k, v in fields.items():
+        body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").encode()
+    body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{file_field}\"; "
+             f"filename=\"{file_path.name}\"\r\nContent-Type: video/mp4\r\n\r\n").encode()
+    body += file_path.read_bytes()
+    body += f"\r\n--{boundary}--\r\n".encode()
+    return bytes(body), f"multipart/form-data; boundary={boundary}"
+
+
+def send_video(video, caption, dry):
+    with tempfile.TemporaryDirectory() as tmp:
+        workdir = Path(tmp)
+        src = workdir / "clip.mp4"
+        download(video["url"], src)
+        print(f"  downloaded {video['title']!r}: {src.stat().st_size / 1e6:.1f} MB")
+        path = fit_for_telegram(src, video["duration"], workdir)
+        if dry:
+            print(f"[dry run] would send video ({path.stat().st_size / 1e6:.1f} MB): {caption}\n" + "-" * 40)
+            return
+        info = probe(path)
+        fields = {"chat_id": os.environ["TELEGRAM_CHAT_ID"], "caption": caption,
+                  "parse_mode": "HTML", "supports_streaming": "true"}
+        fields.update({k: v for k, v in info.items() if v})
+        if "duration" not in fields and video["duration"]:
+            fields["duration"] = video["duration"]
+        body, ctype = multipart(fields, "video", path)
+        http(f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}/sendVideo",
+             data=body, headers={"Content-Type": ctype}, timeout=300)
 
 
 # ------------------------------------------------------------ telegram ----
@@ -342,7 +530,13 @@ def tg_send(text, dry=False):
     token, chat = os.environ["TELEGRAM_BOT_TOKEN"], os.environ["TELEGRAM_CHAT_ID"]
     for chunk in split_message(text):
         http(f"https://api.telegram.org/bot{token}/sendMessage",
-             body={"chat_id": chat, "text": chunk, "parse_mode": "HTML"})
+             data=json.dumps({"chat_id": chat, "text": chunk, "parse_mode": "HTML"}).encode("utf-8"),
+             headers={"Content-Type": "application/json"})
+
+
+def youtube_text(found):
+    title, url = found
+    return f"🎬 <b>Highlights</b>\n{escape(title)}\n{url}"
 
 
 # ----------------------------------------------------------------- main ----
@@ -351,6 +545,7 @@ def load_config():
     cfg.setdefault("timezone", "Asia/Singapore")
     cfg.setdefault("window_start", "01:00")
     cfg.setdefault("window_end", "08:00")
+    cfg.setdefault("all_clips", False)
     if not cfg.get("teams"):
         raise RuntimeError(f"No teams in {CONFIG_FILE}")
     return cfg
@@ -368,75 +563,104 @@ def save_state(state):
     STATE_FILE.write_text(json.dumps(keep, indent=2) + "\n", encoding="utf-8")
 
 
-def seasons_for(day):
-    """API-Football names a season by the year it starts (2026/27 -> 2026).
-
-    From January to June a European season started last year, while
-    calendar-year leagues (MLS, J-League...) are in this year's, so try both.
-    """
-    return [day.year] if day.month >= 7 else [day.year - 1, day.year]
-
-
-def fixtures_in_window(cfg, day, tz):
+def find_matches(cfg, day, tz):
+    """Today's in-window matches for every team, each linked to its FotMob
+    and ESPN ids (either may be missing if that source is down)."""
     start = time.fromisoformat(cfg["window_start"])
     end = time.fromisoformat(cfg["window_end"])
-    found = {}
+    matches = []
     for team in cfg["teams"]:
-        for season in seasons_for(day):
-            for fx in api_get("fixtures", team=team["id"], season=season,
-                              date=day.isoformat(), timezone=cfg["timezone"]):
-                ko = kickoff_of(fx).astimezone(tz)
-                if ko.date() == day and start <= ko.time() < end:
-                    found[fx["fixture"]["id"]] = fx  # keyed by id: a derby is reported once
-    return sorted(found.values(), key=kickoff_of)
+        lists = []
+        for source, fn, field in (("FotMob", fotmob_fixtures, "fotmob"), ("ESPN", espn_fixtures, "espn")):
+            if team.get(field) is None:
+                continue
+            try:
+                lists.append(fn(team))
+            except Exception as e:
+                print(f"warning: {source} schedule for {team['name']} failed: {e}")
+        for fx in [f for lst in lists for f in lst]:
+            ko = fx["kickoff"].astimezone(tz)
+            if ko.date() != day or not (start <= ko.time() < end):
+                continue
+            for m in matches:  # same match seen from another source or another team
+                if (abs(m["kickoff"] - fx["kickoff"]) <= SAME_MATCH
+                        and (team["name"] in m["teams"] or any(m.get(k) == fx.get(k) for k in ("fotmob_id", "espn_id") if fx.get(k)))):
+                    m.update({k: v for k, v in fx.items() if k != "kickoff" and v})
+                    m["teams"].add(team["name"])
+                    break
+            else:
+                matches.append({**fx, "teams": {team["name"]}})
+    for m in matches:
+        m["key"] = m["kickoff"].strftime("%Y%m%dT%H%M") + "-" + "+".join(sorted(m["teams"]))
+    return sorted(matches, key=lambda m: m["kickoff"])
 
 
-def process(fx, cfg, tz, state, persist, testing, dry):
-    followed_ids = {t["id"] for t in cfg["teams"]}
-    fid = str(fx["fixture"]["id"])
-    label = f"{fx['teams']['home']['name']} v {fx['teams']['away']['name']}"
-    status = fx["fixture"]["status"]["short"]
-    if status not in FINISHED:
-        print(f"{label}: not finished yet ({status})")
+def process(c, cfg, tz, state, persist, testing, dry):
+    teams = [t for t in cfg["teams"] if t["name"] in c["teams"]]
+    fotmob_ids = {t["fotmob"] for t in cfg["teams"] if t.get("fotmob") is not None}
+    espn_ids = {str(t["espn"]) for t in cfg["teams"] if t.get("espn") is not None}
+
+    m = summary = None
+    if c.get("espn_id"):
+        try:
+            summary = get_json(f"{ESPN}/summary", event=c["espn_id"])
+        except Exception as e:
+            print(f"  warning: ESPN summary failed: {e}")
+    if c.get("fotmob_id"):
+        try:
+            m = from_fotmob(get_json(f"{FOTMOB}/matchDetails", matchId=c["fotmob_id"]), fotmob_ids)
+        except Exception as e:
+            print(f"  warning: FotMob match failed: {e}")
+    if m is None and summary is not None:
+        m = from_espn(summary, espn_ids)
+    if m is None:
+        raise RuntimeError("neither FotMob nor ESPN returned this match")
+
+    label = f"{m['home']['name']} v {m['away']['name']}"
+    if not m["finished"]:
+        print(f"{label}: not finished yet")
         return
-    kickoff = kickoff_of(fx).astimezone(timezone.utc)
-    st = state.setdefault(fid, {"kickoff": kickoff.isoformat()})
-    if st.get("report_sent") and st.get("highlights_sent"):
-        print(f"{label}: already done")
-        return
-
-    found = None
-    if not st.get("highlights_sent") and (testing or datetime.now(timezone.utc) - kickoff <= HIGHLIGHT_WAIT):
-        found = find_highlights(fx, cfg)
+    st = state.setdefault(c["key"], {"kickoff": m["kickoff"].isoformat()})
+    looking = testing or datetime.now(timezone.utc) - m["kickoff"] <= HIGHLIGHT_WAIT
+    videos = espn_videos(summary, m["kickoff"], cfg["all_clips"]) if summary and looking else []
+    link = find_youtube(m, teams, cfg) if looking and not st.get("link_sent") and not videos else None
 
     if not st.get("report_sent"):
-        events = api_get("fixtures/events", fixture=fid)
-        stats = api_get("fixtures/statistics", fixture=fid)
-        players = api_get("fixtures/players", fixture=fid)
-        text = build_report(fx, events, stats, players, followed_ids, tz)
-        if found:
-            text += "\n\n" + highlights_text(found)
+        text = build_report(m, tz)
+        if link:
+            text += "\n\n" + youtube_text(link)
         tg_send(text, dry)
         st["report_sent"] = True
-        st["highlights_sent"] = bool(found)
+        st["link_sent"] = bool(link)
         persist()  # saved right away, so a later failure can't cause a resend
-        print(f"{label}: report sent" + (" with highlights" if found else ""))
-    elif found:
-        tg_send(highlights_text(found), dry)
-        st["highlights_sent"] = True
+        print(f"{label}: report sent ({m['source']})" + (" with YouTube link" if link else ""))
+    elif link:
+        tg_send(youtube_text(link), dry)
+        st["link_sent"] = True
         persist()
-        print(f"{label}: highlights sent")
-    else:
-        print(f"{label}: highlights not up yet")
+        print(f"{label}: YouTube link sent")
+
+    sent = set(st.get("videos_sent", []))
+    score = f"{m['home']['name']} {m['home']['score']}–{m['away']['score']} {m['away']['name']}"
+    for v in videos:
+        if v["url"] in sent:
+            continue
+        caption = f"🎬 <b>{escape(v['title'])}</b>\n{escape(score)}"
+        send_video(v, caption, dry)
+        sent.add(v["url"])
+        st["videos_sent"] = sorted(sent)
+        persist()
+        print(f"{label}: video sent: {v['title']}")
+    if not videos and not st.get("link_sent"):
+        print(f"{label}: no video or highlights link yet")
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--fixture", type=int, help="test with one specific fixture id (no state saved)")
     ap.add_argument("--date", help="test with another day, YYYY-MM-DD in your time zone (no state saved)")
     ap.add_argument("--dry-run", action="store_true", help="print instead of sending")
     args = ap.parse_args()
-    testing = bool(args.fixture or args.date)
+    testing = bool(args.date)
 
     cfg = load_config()
     tz = ZoneInfo(cfg["timezone"])
@@ -446,20 +670,17 @@ def main():
         if not testing and not args.dry_run:
             save_state(state)
 
-    if args.fixture:
-        fixtures = api_get("fixtures", id=args.fixture, timezone=cfg["timezone"])
-    else:
-        day = date.fromisoformat(args.date) if args.date else datetime.now(tz).date()
-        fixtures = fixtures_in_window(cfg, day, tz)
-        print(f"{day}: {len(fixtures)} match(es) kicking off "
-              f"{cfg['window_start']}-{cfg['window_end']} {cfg['timezone']}")
+    day = date.fromisoformat(args.date) if args.date else datetime.now(tz).date()
+    matches = find_matches(cfg, day, tz)
+    print(f"{day}: {len(matches)} match(es) kicking off "
+          f"{cfg['window_start']}-{cfg['window_end']} {cfg['timezone']}")
 
     errors = []
-    for fx in fixtures:
+    for c in matches:
         try:
-            process(fx, cfg, tz, state, persist, testing, args.dry_run)
+            process(c, cfg, tz, state, persist, testing, args.dry_run)
         except Exception as e:  # one bad match shouldn't stop the others
-            errors.append(f"fixture {fx['fixture']['id']}: {type(e).__name__}: {e}")
+            errors.append(f"{c['key']}: {type(e).__name__}: {e}")
             print(f"ERROR {errors[-1]}", file=sys.stderr)
     persist()
     if errors:
@@ -467,10 +688,8 @@ def main():
 
 
 def redact(msg):
-    for var in ("TELEGRAM_BOT_TOKEN", "API_FOOTBALL_KEY"):
-        if os.getenv(var):
-            msg = msg.replace(os.environ[var], "***")
-    return msg
+    token = os.getenv("TELEGRAM_BOT_TOKEN")
+    return msg.replace(token, "***") if token else msg
 
 
 if __name__ == "__main__":

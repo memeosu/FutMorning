@@ -2,10 +2,12 @@
   "timezone": "Asia/Singapore",
   "window_start": "01:00",
   "window_end": "08:00",
+  "all_clips": false,
   "teams": [
     {
-      "id": 541,
       "name": "Real Madrid",
+      "fotmob": 8633,
+      "espn": 86,
       "youtube": ["UCWV3obpZVGgJ3j9FVhEjF2Q"]
     }
   ],
@@ -14,9 +16,10 @@
     "Barcelona": ["Barca"],
     "Atletico Madrid": ["Atleti"],
     "Tottenham": ["Spurs"],
+    "Tottenham Hotspur": ["Spurs"],
     "Manchester United": ["Man Utd"],
     "Manchester City": ["Man City"],
-    "Paris Saint Germain": ["PSG"],
+    "Paris Saint-Germain": ["PSG"],
     "Bayern München": ["Bayern Munich"],
     "Inter": ["Internazionale"]
   }

@@ -1,55 +1,57 @@
 # Morning football report → Telegram
 
-Runs free on GitHub Actions (your PC can be off). Every morning it looks at the teams in `teams.json`, picks today's matches that **kicked off between 01:00 and 08:00 Singapore time**, and for each finished one sends:
+Runs free on GitHub Actions (your PC can be off), no API keys needed. Every morning it looks at the teams in `teams.json`, picks today's matches that **kicked off between 01:00 and 08:00 Singapore time**, and for each finished one sends:
 
-- Score, goal timeline with running score (pens, own goals, missed pens, reds, VAR), team stats, player ratings
-- The highlights link in the same message (Telegram shows the video inline). If it isn't uploaded yet, a later run sends it on its own.
+1. **Report**: score, goal timeline with running score (pens, own goals, missed pens, reds, VAR), team stats (xG, big chances, shots, passes...), FotMob player ratings and player of the match
+2. **Highlights video** played right in Telegram (from ESPN, shrunk under Telegram's 50 MB limit when needed)
+3. **YouTube highlights link** instead, when ESPN has no video for that match
 
-Runs at 07:05 and 07:35 (reports by 08:00), plus 09:05 to send any highlights that went up late. Each match is sent once: `state.json` keeps track.
+Runs at 07:05 and 07:35 (everything by 08:00), plus 09:05 for anything posted late. Each item is sent once: `state.json` keeps track.
 
-## Setup (about 10 minutes, doable from a phone)
+## Where the data comes from
 
-1. **Telegram bot**: message @BotFather, send `/newbot`, copy the token. Send any message to your new bot, then open `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy `chat.id`.
-2. **API-Football key**: register free at dashboard.api-football.com and copy the key (free plan = 100 requests/day; this bot uses about 1 per team plus 3 per match).
-3. **GitHub**: create a *private* repo and upload this folder as it is:
-   - `bot.py` and `teams.json` at the root
-   - `.github/workflows/football-report.yml`
-4. **Secrets**: repo → Settings → Secrets and variables → Actions → add `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `API_FOOTBALL_KEY`.
-5. **Test**: Actions → "Football report" → Run workflow. Tick `dry_run` the first time to see it in the log only.
-   - `date` = a recent morning a team of yours played (e.g. `2026-11-29`): runs that day exactly as the schedule would.
-   - `fixture` = one fixture id: reports that match whatever time it kicked off.
+| | Gives | Notes |
+|---|---|---|
+| FotMob | The report | If it fails, the report comes from ESPN instead (no ratings or xG that day) |
+| ESPN | Video clips | Only where ESPN has the rights: LaLiga yes, Champions League and Premier League no |
+| YouTube RSS | Highlights link | The club's (and optional league) channels |
 
-## First thing to check
+If a data source fails, a ⚠️ message with the error arrives in the chat.
 
-**This season's data on the free plan.** Do the `date` test with a recent match. If API-Football answers with a plan or season error, the free plan doesn't cover the current season and you'd need a paid plan.
+## Setup
+
+1. **Telegram bot**: message @BotFather, send `/newbot`, copy the token. Send your bot a message, then open `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy the number after `"chat":{"id":`.
+2. **Secrets**: repo → Settings → Secrets and variables → Actions → add `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
+3. **Test**: Actions → "Football report" → Run workflow with `date` = a recent morning your team played (e.g. `2026-11-29`). Tick `dry_run` to see it in the log only.
 
 ## Adding a team
 
 Add an entry to `teams` in `teams.json`:
 
 ```json
-{ "id": 40, "name": "Liverpool", "youtube": ["<channel id>"] }
+{ "name": "Liverpool", "fotmob": 8650, "espn": 364, "youtube": ["<channel id>"] }
 ```
 
-- `id`: the team's API-Football id (dashboard → Teams, or `/teams?search=liverpool`).
-- `youtube`: channel ids to look for highlights. Find one by opening the channel page → View source → search `channelId`. Leave it `[]` if you only want the stats.
+- `fotmob`: the number in the team's FotMob page URL (`fotmob.com/teams/8650/overview/liverpool`).
+- `espn`: the number in the team's ESPN page URL (`espn.com/soccer/club/_/id/364/liverpool`).
+- `youtube`: channel ids for the highlights link (channel page → View source → search `channelId`). Can be `[]`.
 - A match between two of your teams is reported once.
 
-**Highlights from league channels.** Clubs often can't post highlights for every competition, for example the Champions League. You can add league channels by API-Football league id, and they're checked for every match in that league:
+**League YouTube channels** (checked for every match in that league), keyed by FotMob league id (the number in `fotmob.com/leagues/87/...`; 87 is LaLiga):
 
 ```json
-"league_channels": { "140": ["<LaLiga channel id>"], "42": ["<league channel id>"] }
+"league_channels": { "87": ["<LaLiga channel id>"] }
 ```
 
-**Names that don't match.** A video only counts if its title names both teams (words like "Real", "FC", "Club" are ignored). If a channel writes a team differently from API-Football, add it under `aliases`, e.g. `"Tottenham": ["Spurs"]`.
+**Names that don't match.** A YouTube video only counts if its title names both teams. If a channel writes a team differently, add it under `aliases`, e.g. `"Tottenham": ["Spurs"]`.
 
-## Changing the time window
+## Options in teams.json
 
-Edit `window_start` / `window_end` in `teams.json` (local time) and the `cron` lines in the workflow (UTC: Singapore minus 8 hours, so 07:05 is `5 23 * * *`).
+- `all_clips`: `false` sends just the highlights video. `true` also sends ESPN's individual goal/red-card clips.
+- `window_start` / `window_end`: kickoff window in local time. If you change the schedule too, edit the `cron` lines in the workflow (UTC = Singapore minus 8 hours, so 07:05 is `5 23 * * *`).
 
 ## Limits
 
-- Ratings are API-Football's own, not SofaScore/FotMob (those block cloud servers).
-- No cut video clips (YouTube blocks downloads from cloud servers). You get the highlights link.
-- A match that's still unfinished at the 09:05 run is skipped.
-- If a run fails, the bot sends a short ⚠️ message to the chat with the error.
+- No video for competitions ESPN doesn't cover; you get the YouTube link then (if the club posts one).
+- Videos over 50 MB are re-encoded on the GitHub server, which adds about a minute to that run.
+- A match still unfinished at the 09:05 run is skipped.
