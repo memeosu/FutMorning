@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """Morning football report -> Telegram.
 
-For every team in teams.json, finds today's matches that kicked off inside the
-morning window (default 01:00-08:00 local time) and, once each is finished, sends:
+For every user of the bot (kept by the Cloudflare Worker in worker/), finds the
+matches of their teams that kicked off inside their morning window (default
+01:00-08:00 their time) and, once each is finished, sends:
   1. Score, timeline, team stats (xG, big chances...), FotMob player ratings
   2. The highlights video itself (from ESPN, shrunk to fit Telegram if needed)
   3. The official YouTube highlights link, when there's no video
 
 Data: FotMob (report), ESPN (video clips, and a stats-only report if FotMob
 fails), YouTube channel RSS (highlights link). No API keys needed.
-Env vars: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (the owner)
-Optional: BOT_API_URL + BOT_API_KEY (the Cloudflare Worker: many users, each with
-own teams/time zone; what was sent is kept there too), CONFIG_FILE (teams.json),
-STATE_FILE (state.json, only without the Worker)
+Env vars: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (the owner, gets error alerts),
+BOT_API_URL + BOT_API_KEY (the Worker: users, their teams, what was sent).
+Optional: CONFIG_FILE (settings.json: aliases, short names, league channels).
 Standard library only; ffmpeg is used (and installed on GitHub if missing)
 only when a video is over Telegram's 50 MB upload limit.
 """
@@ -38,10 +38,8 @@ from zoneinfo import ZoneInfo
 FOTMOB = "https://www.fotmob.com/api/data"
 ESPN = "https://site.api.espn.com/apis/site/v2/sports/soccer/all"
 UA = "football-report/2.0"
-CONFIG_FILE = Path(os.getenv("CONFIG_FILE", "teams.json"))
-STATE_FILE = Path(os.getenv("STATE_FILE", "state.json"))
+CONFIG_FILE = Path(os.getenv("CONFIG_FILE", "settings.json"))
 PREVIEW_DIR = Path(os.getenv("PREVIEW_DIR", "preview"))  # dry runs save the images here
-MESSAGES_FILE = Path(os.getenv("MESSAGES_FILE", "messages.json"))  # ids of messages to clear later
 
 HIGHLIGHT_WAIT = timedelta(hours=30)  # stop looking for video/link after this
 SAME_MATCH = timedelta(minutes=30)    # FotMob and ESPN kickoff times may differ slightly
@@ -446,6 +444,7 @@ def parse_highlights(xml_text, team_names, kickoff_utc, aliases):
 
 def find_youtube(m, teams, cfg):
     channels = [ch for t in teams for ch in t.get("youtube", [])]
+    channels += [ch for t in teams for ch in cfg.get("team_channels", {}).get(str(t.get("fotmob")), [])]
     if m.get("fotmob_league") is not None:
         channels += cfg.get("league_channels", {}).get(str(m["fotmob_league"]), [])
     names = [m["home"]["name"], m["away"]["name"]]
@@ -623,7 +622,6 @@ def split_message(text, limit=TG_LIMIT):
     return chunks
 
 
-_kept_messages = []  # earlier messages still in the chat (messages.json, single-chat mode)
 _sent_messages = []  # messages sent during this run
 
 
@@ -652,55 +650,13 @@ def tg_send(text, chat, dry=False):
                 link_preview_options={"is_disabled": False})
 
 
-def load_messages():
-    try:
-        return json.loads(MESSAGES_FILE.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError):
-        return []
-
-
 def save_messages():
-    """With the Worker, it deletes old messages itself, so it is told the ids.
-    Without it (single chat), they go to messages.json for clear_old_messages."""
-    if BOT_API:
-        if _sent_messages:
-            items = [{"chat_id": m["chat"], "message_id": m["id"],
-                      "t": int(parse_time(m["sent"]).timestamp() * 1000)} for m in _sent_messages if m["chat"]]
-            api("/api/messages", {"messages": items})
-            _sent_messages.clear()
-        return
-    seen, out = set(), []
-    for m in _kept_messages + _sent_messages:
-        if m["id"] not in seen:
-            seen.add(m["id"])
-            out.append(m)
-    MESSAGES_FILE.write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8")
-
-
-def clear_old_messages(cfg, tz):
-    """Single-chat mode: delete what the bot sent before today (or the last N days).
-    Telegram only allows deleting a bot's message within 48 hours of sending,
-    so anything older is just forgotten."""
-    global _kept_messages
-    msgs = load_messages()
-    days = int(cfg.get("clear_after_days") or 0)
-    if days <= 0:
-        _kept_messages = msgs
-        return
-    now = datetime.now(timezone.utc)
-    first_kept_day = now.astimezone(tz).date() - timedelta(days=days - 1)
-    old = [m for m in msgs if parse_time(m["sent"]).astimezone(tz).date() < first_kept_day]
-    deletable = [m["id"] for m in old if now - parse_time(m["sent"]) < timedelta(hours=47)]
-    deleted = 0
-    for i in range(0, len(deletable), 100):  # deleteMessages takes up to 100 ids
-        try:
-            tg_json("deleteMessages", chat_id=os.environ["TELEGRAM_CHAT_ID"], message_ids=deletable[i:i + 100])
-            deleted += len(deletable[i:i + 100])
-        except Exception as e:
-            print(f"warning: couldn't delete old messages: {e}")
-    _kept_messages = [m for m in msgs if m not in old]
-    if old:
-        print(f"Cleared {deleted} message(s) from earlier days")
+    """Tell the Worker the ids of the messages sent; it deletes them the next morning."""
+    if _sent_messages and BOT_API:
+        items = [{"chat_id": m["chat"], "message_id": m["id"],
+                  "t": int(parse_time(m["sent"]).timestamp() * 1000)} for m in _sent_messages if m["chat"]]
+        api("/api/messages", {"messages": items})
+        _sent_messages.clear()
 
 
 def youtube_text(found):
@@ -709,9 +665,8 @@ def youtube_text(found):
 
 
 # ---------------------------------------------------------------- users ----
-# With the Cloudflare Worker (BOT_API_URL + BOT_API_KEY), each approved user has
-# their own teams, time zone and window. Without it, teams.json is one user:
-# the TELEGRAM_CHAT_ID chat.
+# The Cloudflare Worker (BOT_API_URL + BOT_API_KEY) keeps the approved users,
+# each with their own teams, time zone and window.
 BOT_API = os.getenv("BOT_API_URL", "").rstrip("/")
 DELIVER_FROM = timedelta(hours=1)  # start sending this long before the window ends (07:00 for 08:00)
 DELIVER_FOR = timedelta(hours=5)   # and keep checking for late videos this long after
@@ -726,12 +681,8 @@ def api(path, payload=None):
     return json.loads(http(f"{BOT_API}{path}", headers=headers, data=data))
 
 
-def load_users(cfg):
-    if BOT_API:
-        users = api("/api/users")["users"]
-    else:
-        users = [{"chat_id": os.environ.get("TELEGRAM_CHAT_ID", ""), "tz": cfg["timezone"],
-                  "window_start": cfg["window_start"], "window_end": cfg["window_end"], "teams": cfg.get("teams", [])}]
+def load_users():
+    users = api("/api/users")["users"]
     for u in users:
         u["chat_id"] = str(u["chat_id"])
         u["zone"] = ZoneInfo(u["tz"])
@@ -765,56 +716,33 @@ def delivering(u, now):
 
 # ----------------------------------------------------------------- main ----
 def load_config():
-    cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-    cfg.setdefault("timezone", "Asia/Singapore")
-    cfg.setdefault("window_start", "01:00")
-    cfg.setdefault("window_end", "08:00")
+    """Shared settings: aliases, short names, league YouTube channels, all_clips."""
+    try:
+        cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        cfg = {}
     cfg.setdefault("all_clips", False)
-    cfg.setdefault("clear_after_days", 1)
-    if not cfg.get("teams") and not BOT_API:
-        raise RuntimeError(f"No teams in {CONFIG_FILE}")
     return cfg
 
 
-_touched = set()  # matches whose state changed this run (saved to the Worker)
+_touched = set()  # matches whose state changed this run
 
 
 def load_state():
-    """With the Worker, state lives in its database; otherwise in state.json."""
-    if BOT_API:
-        since = int((datetime.now(timezone.utc) - timedelta(days=4)).timestamp() * 1000)
-        return api(f"/api/state?since={since}")["entries"]
-    try:
-        return json.loads(STATE_FILE.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError):
-        return {}
+    """What each chat was sent, per match (kept by the Worker)."""
+    since = int((datetime.now(timezone.utc) - timedelta(days=4)).timestamp() * 1000)
+    return api(f"/api/state?since={since}")["entries"]
 
 
 def save_state(state):
-    if BOT_API:
-        changed = {k: state[k] for k in _touched if k in state}
-        if changed:
-            api("/api/state", {"entries": changed})
-        return
-    keep = dict(sorted(state.items(), key=lambda kv: kv[1].get("kickoff", ""))[-60:])
-    STATE_FILE.write_text(json.dumps(keep, indent=2) + "\n", encoding="utf-8")
+    changed = {k: state[k] for k in _touched if k in state}
+    if changed:
+        api("/api/state", {"entries": changed})
 
 
 def state_entry(state, c):
-    """Per-match state: what each chat got, and uploaded file_ids to reuse.
-    Entries from the single-chat version (keyed by team names) are taken over
-    for the owner's chat, so nothing is sent twice after the upgrade."""
-    if c["key"] not in state:
-        prefix = c["kickoff"].strftime("%Y%m%dT%H%M") + "-"
-        old = next((k for k, v in state.items() if k.startswith(prefix) and "chats" not in v), None)
-        entry = {"kickoff": c["kickoff"].isoformat(), "chats": {}, "files": {}}
-        if old:
-            v = state.pop(old)
-            owner = os.getenv("TELEGRAM_CHAT_ID", "")
-            entry["chats"][owner] = {"report": v.get("report_sent", False), "link": v.get("link_sent", False),
-                                     "videos": v.get("videos_sent", [])}
-        state[c["key"]] = entry
-    st = state[c["key"]]
+    """Per-match state: what each chat got, and uploaded file_ids to reuse."""
+    st = state.setdefault(c["key"], {"kickoff": c["kickoff"].isoformat()})
     _touched.add(c["key"])
     st.setdefault("chats", {})
     st.setdefault("files", {})
@@ -1042,8 +970,10 @@ def main():
     testing = bool(args.date)
     now = datetime.now(timezone.utc)
 
+    if not BOT_API:
+        raise RuntimeError("BOT_API_URL isn't set: the bot needs the Cloudflare Worker (see README)")
     cfg = load_config()
-    users = load_users(cfg)
+    users = load_users()
     if args.chat or args.date:
         only = args.chat or os.getenv("TELEGRAM_CHAT_ID", "")
         users = [u for u in users if u["chat_id"] == str(only)]
@@ -1054,9 +984,6 @@ def main():
     def persist():
         if not testing and not args.dry_run:
             save_state(state)
-
-    if not BOT_API and not args.dry_run and not args.match:
-        clear_old_messages(cfg, users[0]["zone"])  # single-chat mode; the Worker clears otherwise
 
     if args.match:
         details = get_json(f"{FOTMOB}/matchDetails", matchId=args.match)

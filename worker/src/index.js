@@ -11,7 +11,8 @@
 // reports message ids to /api/messages so they can be cleared.
 //
 // Secrets: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (owner), WEBHOOK_SECRET, GITHUB_TOKEN, BOT_API_KEY
-// Vars:    GITHUB_REPO, CONFIG_PATH, MAX_USERS, MAX_TEAMS, MAX_REPORTS
+// Vars:    GITHUB_REPO, MAX_USERS, MAX_TEAMS, MAX_REPORTS
+// The GitHub token only needs Actions read/write: it starts the workflow.
 // D1:      DB
 
 const FOTMOB = "https://www.fotmob.com/api/data";
@@ -175,20 +176,10 @@ async function countUsers(env) {
   return r.n;
 }
 
-// The owner is always in. On first use their teams and settings come from teams.json.
+// The owner is always in (default settings; teams are added with /follow).
 async function ensureOwner(env) {
-  const chat = String(env.TELEGRAM_CHAT_ID);
-  if (await getUser(env, chat)) return;
-  const cfg = await loadConfig(env).catch(() => ({}));
-  const stmts = [
-    env.DB.prepare("INSERT INTO users (chat_id, name, status, tz, window_start, window_end, clear_days, created) VALUES (?, 'owner', 'active', ?, ?, ?, ?, ?)")
-      .bind(chat, cfg.timezone || "Asia/Singapore", cfg.window_start || "01:00", cfg.window_end || "08:00", num(cfg.clear_after_days, 1), Date.now()),
-  ];
-  for (const t of cfg.teams || []) {
-    stmts.push(env.DB.prepare("INSERT OR IGNORE INTO follows (chat_id, fotmob, name, espn, youtube) VALUES (?, ?, ?, ?, ?)")
-      .bind(chat, t.fotmob, t.name, t.espn ?? null, JSON.stringify(t.youtube || [])));
-  }
-  await env.DB.batch(stmts);
+  await env.DB.prepare("INSERT OR IGNORE INTO users (chat_id, name, status, created) VALUES (?, 'owner', 'active', ?)")
+    .bind(String(env.TELEGRAM_CHAT_ID), Date.now()).run();
 }
 
 async function apiUsers(env) {
@@ -472,7 +463,6 @@ async function cmdReport(env, user, arg) {
 
 async function cmdTable(env, user, arg) {
   const { teams } = await targetTeams(env, user, arg);
-  const cfg = await loadConfig(env).catch(() => ({}));
   const seen = new Set();
   for (const t of teams) {
     const tbl = leagueTable(await fotmobTeam(t.fotmob), t.fotmob);
@@ -486,7 +476,7 @@ async function cmdTable(env, user, arg) {
     const rows = tbl.rows.map((r) => {
       const mark = ids.has(r.id) ? "▶" : " ";
       const gd = (r.goalConDiff > 0 ? "+" : "") + r.goalConDiff;
-      return `${mark}${pad(r.idx, 2)} ${padEnd(shortName(r.name, cfg.short_names), 13)} ${pad(r.played, 2)} ${pad(gd, 3)} ${pad(r.pts, 3)}`;
+      return `${mark}${pad(r.idx, 2)} ${padEnd(shortName(r.name), 13)} ${pad(r.played, 2)} ${pad(gd, 3)} ${pad(r.pts, 3)}`;
     });
     const head = `  #  Team          P  GD Pts`;
     await send(env, user.chat_id, `🏆 <b>${esc(tbl.league)}</b>\n<pre>${esc([head, ...rows].join("\n"))}</pre>`);
@@ -496,9 +486,7 @@ async function cmdTable(env, user, arg) {
 async function cmdTeams(env, user) {
   const mine = await getFollows(env, user.chat_id);
   const lines = mine.map((t) => {
-    const video = t.espn != null ? "video ✓" : "no ESPN video";
-    const yt = (t.youtube || []).length ? "YouTube ✓" : "no YouTube";
-    return `• <b>${esc(t.name)}</b> (${video}, ${yt})`;
+    return `• <b>${esc(t.name)}</b>${t.espn != null ? "" : " (no ESPN video)"}`;
   });
   await send(env, user.chat_id,
     `<b>Your teams</b>\n${lines.join("\n") || "None yet: try /follow Real Madrid"}\n\n` +
@@ -694,13 +682,6 @@ async function gh(env, path, init = {}) {
   return r.status === 204 ? null : r.json();
 }
 
-// teams.json still holds the shared settings (aliases, short names, league channels)
-async function loadConfig(env) {
-  const f = await gh(env, `/contents/${env.CONFIG_PATH || "teams.json"}`);
-  const text = new TextDecoder().decode(Uint8Array.from(atob(f.content.replace(/\n/g, "")), (c) => c.charCodeAt(0)));
-  return JSON.parse(text);
-}
-
 // ------------------------------------------------------------- helpers ----
 function esc(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -736,6 +717,7 @@ function findTimezone(arg) {
 }
 
 // Same rules as short_team() in bot.py, plus a few names too long for the table.
+// (settings.json short_names apply to the morning reports only.)
 const SHORT_NAMES = {
   "Manchester United": "Man Utd", "Manchester City": "Man City", "Paris Saint-Germain": "PSG",
   "Bayern München": "Bayern", "Tottenham Hotspur": "Spurs", "Borussia Dortmund": "Dortmund",
@@ -745,8 +727,8 @@ const SHORT_NAMES = {
   "Crystal Palace": "C. Palace", "Nottingham Forest": "Nottm Forest",
 };
 
-function shortName(s, custom = {}) {
-  let n = (custom || {})[s] || SHORT_NAMES[s];
+function shortName(s) {
+  let n = SHORT_NAMES[s];
   if (!n) {
     let words = String(s).split(/\s+/);
     if (words.length > 1 && words[0] === "Deportivo" && words[1].length > 3) words = words.slice(1);

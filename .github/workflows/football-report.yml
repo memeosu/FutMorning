@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       date:
-        description: "Optional: test with another day (YYYY-MM-DD, Singapore date)"
+        description: "Optional: test with another day (YYYY-MM-DD, your date); only sends to you"
         required: false
         default: ""
       match:
@@ -24,7 +24,7 @@ on:
         default: false
 
 permissions:
-  contents: write            # only used without the Worker, to commit state.json
+  contents: read             # the bot never writes to the repo: its state is in the Worker
 
 concurrency:
   group: football-report
@@ -62,15 +62,3 @@ jobs:
           name: preview
           path: preview/
           if-no-files-found: ignore
-
-      - name: Save state
-        if: always()         # keep what was sent even if one match errored
-        run: |
-          if [ -n "$(git status --porcelain state.json messages.json 2>/dev/null)" ]; then
-            git config user.name "football-report-bot"
-            git config user.email "football-report-bot@users.noreply.github.com"
-            for f in state.json messages.json; do if [ -f "$f" ]; then git add "$f"; fi; done
-            git commit -m "update state"
-            git pull --rebase   # /follow may have changed teams.json meanwhile
-            git push
-          fi

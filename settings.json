@@ -1,0 +1,39 @@
+{
+  "all_clips": false,
+  "team_channels": {
+    "8633": [
+      "UCWV3obpZVGgJ3j9FVhEjF2Q"
+    ]
+  },
+  "league_channels": {},
+  "short_names": {},
+  "aliases": {
+    "Barcelona": [
+      "Barca"
+    ],
+    "Atletico Madrid": [
+      "Atleti"
+    ],
+    "Tottenham": [
+      "Spurs"
+    ],
+    "Tottenham Hotspur": [
+      "Spurs"
+    ],
+    "Manchester United": [
+      "Man Utd"
+    ],
+    "Manchester City": [
+      "Man City"
+    ],
+    "Paris Saint-Germain": [
+      "PSG"
+    ],
+    "Bayern München": [
+      "Bayern Munich"
+    ],
+    "Inter": [
+      "Internazionale"
+    ]
+  }
+}

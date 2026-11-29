@@ -53,7 +53,7 @@ if ($have -notcontains "TELEGRAM_CHAT_ID") {
     npx wrangler secret put TELEGRAM_CHAT_ID
 }
 if ($have -notcontains "GITHUB_TOKEN") {
-    Write-Host "GitHub token (fine-grained, this repo only, Contents + Actions read/write):" -ForegroundColor Yellow
+    Write-Host "GitHub token (fine-grained, this repo only, Actions read/write):" -ForegroundColor Yellow
     npx wrangler secret put GITHUB_TOKEN
 }
 $hook = New-Secret

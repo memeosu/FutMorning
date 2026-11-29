@@ -1,45 +1,33 @@
 # Morning football report → Telegram
 
-Runs free on GitHub Actions (your PC can be off), no API keys needed. Every morning it looks at the teams in `teams.json`, picks today's matches that **kicked off between 01:00 and 08:00 Singapore time**, and for each finished one sends:
+A Telegram bot for you and up to a few friends. Each person follows their own teams, and every morning gets the matches that **kicked off in their overnight window** (default 01:00–08:00 their time), by the end of it:
 
-1. **Match card image**: logos, score, scorers/red cards/VAR, team stats with comparison bars (xG, big chances, shots, passes...), player of the match
+1. **Match card image**: logos, score, scorers/red cards/VAR, team stats with comparison bars (xG, big chances, shots, passes...), player of the match, next match
 2. **Lineups image**: both teams on a pitch in formation with photos, colour-coded FotMob ratings, goal/assist/card/sub icons, and the substitutes
 3. **Highlights video** played right in Telegram (from ESPN, shrunk under Telegram's 50 MB limit when needed)
 4. **YouTube highlights link** instead, when ESPN has no video for that match
 
-With the default window everything arrives at 07:05, and videos posted late follow at 08:05-12:05. Each item is sent once to each person.
+Commands like `/next`, `/last` and `/table` answer at any time. Everything is free and runs in the cloud, so your PC can be off. Each person's chat is cleared each morning before the new reports.
 
-## Where the data comes from
+## How it works
 
-| | Gives | Notes |
+| Part | Where | Does |
 |---|---|---|
-| FotMob | The report | If it fails, the report comes from ESPN instead (no ratings or xG that day) |
+| `worker/` | Cloudflare Workers (free) | Answers Telegram commands, keeps users, teams and what was sent in a D1 database, clears old messages, and starts the GitHub run when someone's morning is due |
+| `bot.py`, `render.py` | GitHub Actions (free) | Draws the cards, fetches and shrinks the video, sends everything |
+| `settings.json` | This repo | Shared settings (below) |
+
+The Worker checks every hour. It starts the workflow only when someone is in their delivery time (an hour before their window ends, until 5 hours after) and one of their matches still lacks the report or the video/link. Days without a match use no GitHub minutes at all. Each match is built once; the video is uploaded to Telegram once and sent to every other follower by its Telegram file id, so more friends cost almost nothing.
+
+| Data | Gives | Notes |
+|---|---|---|
+| FotMob | The report, fixtures, tables | If it fails, the report comes from ESPN instead (no ratings or xG that day) |
 | ESPN | Video clips | Only where ESPN has the rights: LaLiga yes, Champions League and Premier League no |
-| YouTube RSS | Highlights link | The club's (and optional league) channels |
+| YouTube RSS | Highlights link | Channels in `settings.json` |
 
-If a data source fails, a ⚠️ message with the error arrives in the chat.
+If a data source fails, a ⚠️ message with the error is sent to you.
 
-## Setup
-
-1. **Telegram bot**: message @BotFather, send `/newbot`, copy the token. Send your bot a message, then open `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy the number after `"chat":{"id":`.
-2. **Secrets**: repo → Settings → Secrets and variables → Actions → add `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
-3. **Test**: Actions → "Football report" → Run workflow with `date` = a recent morning your team played (e.g. `2026-11-29`). Tick `dry_run` to see it in the log only.
-
-## Friends and Telegram commands
-
-A small free Cloudflare Worker (`worker/`) lets friends use the bot, each with their own teams, and answers commands right away.
-
-**Who can use it.** A friend opens the bot in Telegram and sends `/start`. You get a message with **Approve / Decline** buttons; nobody gets reports until you approve them. Limits are in `worker/wrangler.toml`:
-
-| Setting | Default | |
-|---|---|---|
-| `MAX_USERS` | 10 | People in total, you included. Waiting requests count; once full, new people are told it's full |
-| `MAX_TEAMS` | 5 | Teams per friend (no limit for you) |
-| `MAX_REPORTS` | 5 | `/report` requests per friend per day, so nobody can use up the free GitHub minutes |
-
-Change a number, then run `npx wrangler deploy` in `worker/`. `/users` (only for you) lists everyone, with a button to remove each one. A declined person can't ask again; a removed one can.
-
-**Commands**
+## Commands
 
 | Command | Reply |
 |---|---|
@@ -51,56 +39,52 @@ Change a number, then run `npx wrangler deploy` in `worker/`. `/users` (only for
 | `/window 01:00-08:00` | Which kickoffs you get each morning; they arrive by the end time |
 | `/teams` | Your teams and settings |
 | `/report` | Full card + highlights of your last match now, whatever time it kicked off |
+| `/users` | Only for you: everyone using the bot, with a button to remove each one |
 
-Add a team name to ask about any team: `/table Arsenal`, `/next Barcelona`. Each person's commands, replies and reports are deleted the next morning, an hour before their window ends.
+Add a team name to ask about any team: `/table Arsenal`, `/next Barcelona`.
 
-**How it fits together.** The Worker checks every hour and starts the GitHub workflow only when someone is in their delivery time (an hour before their window ends, until 5 hours after) and one of their matches still lacks the report or the video/link. On days without a match nothing runs at all, so it uses only a few GitHub minutes a month. Each match is built once; the video is uploaded to Telegram once and sent to every other follower by its Telegram file id, so more friends cost almost nothing. Users, teams, what each person was sent, and message ids are all in a Cloudflare D1 database, so the bot never commits to the repo; GitHub reaches them through the Worker using `BOT_API_URL` (variable) and `BOT_API_KEY` (secret). `teams.json` keeps the shared settings (aliases, short names, league channels); its `teams` list is only used to set up your own account the first time, or if the Worker isn't set up.
+## Friends
 
-**Setup** (once, about 5 minutes):
+A friend opens the bot in Telegram and sends `/start`. You get a message with **Approve / Decline** buttons; nobody gets anything until you approve them. A declined person can't ask again; a removed one can. Limits are in `worker/wrangler.toml`:
 
-1. Make a free account at [dash.cloudflare.com](https://dash.cloudflare.com/sign-up). No card is needed.
-2. Make a GitHub token at [github.com/settings/personal-access-tokens/new](https://github.com/settings/personal-access-tokens/new):
-   - Repository access: only this repo.
-   - Permissions: **Contents** and **Actions** read and write.
+| Setting | Default | |
+|---|---|---|
+| `MAX_USERS` | 10 | People in total, you included. Waiting requests count; once full, new people are told it's full |
+| `MAX_TEAMS` | 5 | Teams per friend (no limit for you) |
+| `MAX_REPORTS` | 5 | `/report` requests per friend per day, so nobody can use up the free GitHub minutes |
 
-   When it expires, `/report` replies with a "GitHub … 401" error: make a new one and run `npx wrangler secret put GITHUB_TOKEN` in `worker/`.
-3. With [Node.js](https://nodejs.org) and the GitHub CLI (`gh auth login`) installed, run the script and follow its prompts:
+Change a number, then run `npx wrangler deploy` in `worker/`.
+
+## settings.json
+
+Shared by everyone:
+
+- `all_clips`: `false` sends just the highlights video. `true` also sends ESPN's individual goal/red-card clips.
+- `team_channels`: YouTube channels for a team's highlights link, keyed by FotMob team id (the number in `fotmob.com/teams/8633/...`; 8633 is Real Madrid). To find a channel id: channel page → View source → search `channelId`.
+- `league_channels`: YouTube channels checked for every match in a league, keyed by FotMob league id (`fotmob.com/leagues/87/...`; 87 is LaLiga).
+- `aliases`: a YouTube video only counts if its title names both teams. If a channel writes a team differently, add it, e.g. `"Tottenham": ["Spurs"]`.
+- `short_names`: shorter names for the reports, e.g. `"Athletic Club": "Athletic"`.
+
+## Setup
+
+1. **Telegram bot**: message @BotFather, send `/newbot`, copy the token. Send your bot a message, then open `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy the number after `"chat":{"id":`. That's your chat id.
+2. **GitHub secrets**: repo → Settings → Secrets and variables → Actions → add `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
+3. **Cloudflare**: make a free account at [dash.cloudflare.com](https://dash.cloudflare.com/sign-up). No card is needed.
+4. **GitHub token** for the Worker: [github.com/settings/personal-access-tokens/new](https://github.com/settings/personal-access-tokens/new), repository access only this repo, permission **Actions: Read and write** (it only starts the workflow).
+5. With [Node.js](https://nodejs.org) and the GitHub CLI (`gh auth login`) installed, run the setup script and follow its prompts. It asks for the bot token, chat id and GitHub token, deploys the Worker and links it to GitHub:
    ```powershell
    pwsh -ExecutionPolicy Bypass -File worker\setup.ps1
    ```
-   It is safe to run again: it skips what's done, redeploys and reconnects Telegram.
+   It's safe to run again: it skips what's done, redeploys and reconnects Telegram.
+6. Send `/follow <your team>` to the bot.
 
-Free plan limits (100,000 requests and 5 million database reads a day) are far above what a group of friends uses. GitHub's 2,000 free minutes a month (per account, shared by all your private repos) are hardly touched: a match morning takes a few runs of 1-3 minutes. Logs: `npx wrangler tail` in `worker/`.
+To test without waiting for a match: Actions → "Football report" → Run workflow with `date` = a recent morning your team played, and tick `dry_run` to see it in the log only (the images are attached to the run).
 
-## Adding a team
-
-With the Worker, send `/follow <team>`. Without it, add an entry to `teams` in `teams.json`:
-
-```json
-{ "name": "Liverpool", "fotmob": 8650, "espn": 364, "youtube": ["<channel id>"] }
-```
-
-- `fotmob`: the number in the team's FotMob page URL (`fotmob.com/teams/8650/overview/liverpool`).
-- `espn`: the number in the team's ESPN page URL (`espn.com/soccer/club/_/id/364/liverpool`).
-- `youtube`: channel ids for the highlights link (channel page → View source → search `channelId`). Can be `[]`.
-- A match between two of your teams is reported once.
-
-**League YouTube channels** (checked for every match in that league), keyed by FotMob league id (the number in `fotmob.com/leagues/87/...`; 87 is LaLiga):
-
-```json
-"league_channels": { "87": ["<LaLiga channel id>"] }
-```
-
-**Names that don't match.** A YouTube video only counts if its title names both teams. If a channel writes a team differently, add it under `aliases`, e.g. `"Tottenham": ["Spurs"]`.
-
-## Options in teams.json
-
-- `all_clips`: `false` sends just the highlights video. `true` also sends ESPN's individual goal/red-card clips.
-- `clear_after_days`: `1` (default) deletes the bot's messages from earlier days at each morning run, so the chat only shows today's reports. `2` keeps yesterday's too, `0` never deletes. Telegram only lets a bot delete its messages within 48 hours, so messages are deleted the next morning or never. Message ids are kept in `messages.json`.
-- `window_start` / `window_end`: kickoff window in local time. If you change the schedule too, edit the `cron` lines in the workflow (UTC = Singapore minus 8 hours, so 07:05 is `5 23 * * *`).
+When the GitHub token expires, `/report` replies with a "GitHub … 401" error: make a new one and run `npx wrangler secret put GITHUB_TOKEN` in `worker/`.
 
 ## Limits
 
-- No video for competitions ESPN doesn't cover; you get the YouTube link then (if the club posts one).
+- No video for competitions ESPN doesn't cover; you get the YouTube link then (if a channel in `settings.json` posts one).
 - Videos over 50 MB are re-encoded on the GitHub server, which adds about a minute to that run.
-- A match still unfinished at the 09:05 run is skipped.
+- A match not finished 5 hours after your window ends is skipped (use `/report` later).
+- Free plans: Cloudflare allows 100,000 requests and 5 million database reads a day. GitHub gives 2,000 Actions minutes a month per account, shared by your private repos; a match morning takes a few runs of 1–3 minutes. Logs: `npx wrangler tail` in `worker/`.
