@@ -1,0 +1,612 @@
+"""Draws the match card and the lineups/ratings pitch as PNG images (Pillow).
+
+Everything is drawn at S x size and scaled down at the end, so circles and
+text come out smooth. Coordinates in this file are in final pixels (1080 wide).
+"""
+import io
+import math
+import re
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+from PIL import Image, ImageDraw, ImageFont
+
+S = 2
+W = 1080
+FONT_DIR = Path(__file__).parent / "fonts"
+UA = "football-report/2.0"
+
+PLAYER_IMG = "https://images.fotmob.com/image_resources/playerimages/{}.png"
+TEAM_IMG = "https://images.fotmob.com/image_resources/logo/teamlogo/{}.png"
+LEAGUE_IMG = "https://images.fotmob.com/image_resources/logo/leaguelogo/{}.png"
+
+BG = (15, 18, 24)
+PANEL = (27, 31, 40)
+PANEL_2 = (40, 45, 56)
+LINE = (52, 58, 71)
+TEXT = (242, 244, 247)
+MUTED = (146, 154, 169)
+FAINT = (98, 106, 120)
+PITCH = (29, 35, 44)
+PITCH_LINE = (58, 66, 80)
+PHOTO_BG = (222, 226, 233)
+YELLOW = (247, 197, 24)
+RED = (230, 57, 53)
+GREEN = (34, 180, 90)
+
+# stats where the lower number is the better one
+LOWER_IS_BETTER = {"Fouls", "Offsides", "Yellows", "Reds", "Big ch. miss"}
+
+_fonts = {}
+
+
+def font(size, weight="Regular"):
+    key = (size, weight)
+    if key not in _fonts:
+        _fonts[key] = ImageFont.truetype(str(FONT_DIR / f"Inter-{weight}.ttf"), int(size * S))
+    return _fonts[key]
+
+
+# ------------------------------------------------------------- images ----
+def fetch_image(url):
+    try:
+        with urlopen(Request(url, headers={"User-Agent": UA}), timeout=15) as r:
+            return Image.open(io.BytesIO(r.read())).convert("RGBA")
+    except Exception:
+        return None  # a missing photo falls back to the shirt number
+
+
+def fetch_many(urls):
+    urls = list(dict.fromkeys(u for u in urls if u))
+    with ThreadPoolExecutor(8) as ex:
+        return dict(zip(urls, ex.map(fetch_image, urls)))
+
+
+# ------------------------------------------------------------- colours ----
+def hex_rgb(s):
+    s = s.strip().lstrip("#")
+    return tuple(int(s[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def lum(c):
+    return (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255
+
+
+def lighten(c, t):
+    return tuple(int(v + (255 - v) * t) for v in c)
+
+
+def mix(c, other, t):
+    return tuple(int(a + (b - a) * t) for a, b in zip(c, other))
+
+
+def ink_on(c):
+    return (20, 22, 26) if lum(c) > 0.6 else (255, 255, 255)
+
+
+def team_colors(raw):
+    try:
+        dm = raw["general"]["teamColors"]["darkMode"]
+        h, a = hex_rgb(dm["home"]), hex_rgb(dm["away"])
+    except (KeyError, TypeError, ValueError):
+        h, a = (240, 240, 240), (64, 140, 255)
+    h, a = [c if lum(c) >= 0.35 else lighten(c, 0.35) for c in (h, a)]
+    if sum(abs(x - y) for x, y in zip(h, a)) < 120:  # two similar kits: keep them apart
+        a = (64, 140, 255) if lum(h) > 0.6 else (240, 240, 240)
+    return h, a
+
+
+def rating_color(r):
+    if r is None:
+        return (88, 96, 110)
+    if r >= 9:
+        return (52, 120, 246)
+    if r >= 8:
+        return (0, 168, 196)
+    if r >= 7:
+        return (30, 168, 82)
+    if r >= 6.5:
+        return (214, 168, 0)
+    if r >= 6:
+        return (234, 124, 32)
+    return (218, 44, 34)
+
+
+# -------------------------------------------------------------- canvas ----
+class Canvas:
+    def __init__(self, height):
+        self.img = Image.new("RGB", (W * S, height * S), BG)
+        self.d = ImageDraw.Draw(self.img)
+
+    def rect(self, x0, y0, x1, y1, fill, r=0, outline=None, width=1):
+        self.d.rounded_rectangle([x0 * S, y0 * S, x1 * S, y1 * S], radius=r * S, fill=fill,
+                                 outline=outline, width=int(width * S))
+
+    def circle(self, cx, cy, rad, fill=None, outline=None, width=1):
+        self.d.ellipse([(cx - rad) * S, (cy - rad) * S, (cx + rad) * S, (cy + rad) * S],
+                       fill=fill, outline=outline, width=int(width * S))
+
+    def arc(self, cx, cy, rad, start, end, fill, width=2):
+        self.d.arc([(cx - rad) * S, (cy - rad) * S, (cx + rad) * S, (cy + rad) * S],
+                   start, end, fill=fill, width=int(width * S))
+
+    def line(self, pts, fill, width=2):
+        self.d.line([(x * S, y * S) for x, y in pts], fill=fill, width=int(width * S))
+
+    def polygon(self, pts, fill):
+        self.d.polygon([(x * S, y * S) for x, y in pts], fill=fill)
+
+    def text(self, x, y, s, size, weight="Regular", fill=TEXT, anchor="la"):
+        self.d.text((x * S, y * S), s, font=font(size, weight), fill=fill, anchor=anchor)
+
+    def textlen(self, s, size, weight="Regular"):
+        return font(size, weight).getlength(s) / S
+
+    def fit(self, s, size, weight, maxw, min_size=None):
+        """Shrink, then truncate, until the text fits maxw. Returns (text, size)."""
+        min_size = min_size or int(size * 0.8)
+        while size > min_size and self.textlen(s, size, weight) > maxw:
+            size -= 1
+        while len(s) > 3 and self.textlen(s, size, weight) > maxw:
+            s = s[:-2].rstrip() + "…"
+        return s, size
+
+    def paste(self, im, cx, cy, size, circle=False, bg=None):
+        px = int(size * S)
+        im = im.copy()
+        if circle:  # photos fill the circle
+            side = min(im.size)
+            im = im.crop(((im.width - side) // 2, 0, (im.width + side) // 2, side))
+            im = im.resize((px, px), Image.LANCZOS)
+        else:  # logos keep their shape
+            im.thumbnail((px, px), Image.LANCZOS)
+        tile = Image.new("RGBA", (px, px), (bg + (255,)) if bg else (0, 0, 0, 0))
+        tile.alpha_composite(im, ((px - im.width) // 2, (px - im.height) // 2))
+        if circle:
+            mask = Image.new("L", (px, px), 0)
+            ImageDraw.Draw(mask).ellipse([0, 0, px - 1, px - 1], fill=255)
+        else:
+            mask = tile.split()[3]
+        self.img.paste(tile.convert("RGB"), (int((cx - size / 2) * S), int((cy - size / 2) * S)), mask)
+
+    def png(self, height):
+        im = self.img.crop((0, 0, W * S, int(height * S))).resize((W, int(height)), Image.LANCZOS)
+        buf = io.BytesIO()
+        im.save(buf, "PNG", optimize=True)
+        return buf.getvalue()
+
+
+# --------------------------------------------------------------- icons ----
+def icon_ball(c, cx, cy, r=12, color=(250, 250, 250)):
+    c.circle(cx, cy, r, color, outline=(25, 25, 25), width=1.5)
+    pts = [(cx + 0.42 * r * math.cos(math.radians(a)), cy + 0.42 * r * math.sin(math.radians(a)))
+           for a in range(-90, 270, 72)]
+    c.polygon(pts, (25, 25, 25))
+
+
+def icon_card(c, cx, cy, color, h=22):
+    c.rect(cx - h * 0.35, cy - h / 2, cx + h * 0.35, cy + h / 2, color, r=3)
+
+
+def icon_second_yellow(c, cx, cy, h=22):
+    icon_card(c, cx - 4, cy - 3, YELLOW, h)
+    icon_card(c, cx + 3, cy + 2, RED, h)
+
+
+def icon_sub(c, cx, cy, coming_on, r=11):
+    c.circle(cx, cy, r, GREEN if coming_on else RED)
+    k = r * 0.5
+    if coming_on:
+        c.polygon([(cx, cy - k), (cx - k, cy + k * 0.6), (cx + k, cy + k * 0.6)], (255, 255, 255))
+    else:
+        c.polygon([(cx, cy + k), (cx - k, cy - k * 0.6), (cx + k, cy - k * 0.6)], (255, 255, 255))
+
+
+def icon_assist(c, cx, cy, r=11):
+    c.circle(cx, cy, r, (236, 239, 243), outline=(25, 25, 25), width=1.5)
+    c.text(cx, cy + 0.5, "A", 14, "ExtraBold", (25, 25, 25), "mm")
+
+
+def icon_star(c, cx, cy, r=11, color=(0, 168, 196)):
+    pts = []
+    for i in range(10):
+        rad = r if i % 2 == 0 else r * 0.45
+        a = math.radians(-90 + i * 36)
+        pts.append((cx + rad * math.cos(a), cy + rad * math.sin(a)))
+    c.polygon(pts, color)
+
+
+def icon_var(c, cx, cy):
+    w = c.textlen("VAR", 14, "ExtraBold") + 10
+    c.rect(cx - w / 2, cy - 11, cx + w / 2, cy + 11, (236, 239, 243), r=4)
+    c.text(cx, cy, "VAR", 14, "ExtraBold", (25, 25, 25), "mm")
+
+
+def badge(c, cx, cy, rating, size=22, min_w=58):
+    s = f"{rating:.1f}" if rating is not None else "–"
+    w = max(min_w, c.textlen(s, size, "Bold") + 18)
+    h = size + 12
+    c.rect(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2, rating_color(rating), r=7)
+    c.text(cx, cy, s, size, "Bold", (255, 255, 255), "mm")
+    return w
+
+
+# ---------------------------------------------------------- data bits ----
+def num(v):
+    m = re.search(r"-?\d+(?:\.\d+)?", str(v))
+    return float(m.group()) if m else None
+
+
+def short_name(p):
+    name = p.get("name") or "?"
+    first, last = p.get("firstName") or "", p.get("lastName") or ""
+    if len(name) <= 13:
+        return name
+    if last.lower() in ("júnior", "junior", "jr", "jr."):
+        return f"{first} Jr."
+    if first and last:
+        return f"{first[0]}. {last}"
+    return name
+
+
+def perf_events(p):
+    return [e.get("type", "") for e in ((p.get("performance") or {}).get("events") or [])]
+
+
+def sub_events(p):
+    return (p.get("performance") or {}).get("substitutionEvents") or []
+
+
+def player_rating(p):
+    r = (p.get("performance") or {}).get("rating")
+    try:
+        return float(r)
+    except (TypeError, ValueError):
+        return None
+
+
+def motm_id(raw):
+    pom = ((raw.get("content") or {}).get("matchFacts") or {}).get("playerOfTheMatch") or {}
+    return pom.get("id")
+
+
+def wanted_images(raw):
+    urls = [LEAGUE_IMG.format((raw.get("general") or {}).get("parentLeagueId") or (raw.get("general") or {}).get("leagueId"))]
+    for t in raw["header"]["teams"][:2]:
+        urls.append(TEAM_IMG.format(t["id"]))
+    lu = (raw.get("content") or {}).get("lineup") or {}
+    for side in ("homeTeam", "awayTeam"):
+        team = lu.get(side) or {}
+        for p in (team.get("starters") or []) + [s for s in team.get("subs") or [] if sub_events(s)]:
+            urls.append(PLAYER_IMG.format(p["id"]))
+    if motm_id(raw):
+        urls.append(PLAYER_IMG.format(motm_id(raw)))
+    return urls
+
+
+# ---------------------------------------------------------- match card ----
+def match_card(m, raw, tz, imgs):
+    c = Canvas(3600)
+    P = 36
+    cx = W / 2
+    general = raw["general"]
+    home_t, away_t = raw["header"]["teams"][:2]
+    hc, ac = team_colors(raw)
+
+    # top line: league + date
+    y = 34
+    x = P + 4
+    league_logo = imgs.get(LEAGUE_IMG.format(general.get("parentLeagueId") or general.get("leagueId")))
+    if league_logo:
+        c.paste(league_logo, x + 18, y + 18, 36)
+        x += 48
+    league = " · ".join(t for t in (m["league"], m["round"]) if t)
+    league, ls = c.fit(league, 26, "SemiBold", 560)
+    c.text(x, y + 18, league, ls, "SemiBold", MUTED, "lm")
+    ko = m["kickoff"].astimezone(tz)
+    c.text(W - P - 4, y + 18, ko.strftime("%a %d %b · %H:%M"), 26, "Medium", MUTED, "rm")
+    y += 62
+
+    # header panel: logos, score, status, then the goal/card list
+    events = m.get("events") or []
+    top = y
+    ph = 330 + (len(events) * 48 + 34 if events else 0)
+    c.rect(P, top, W - P, top + ph, PANEL, r=28)
+    for t, xx in ((home_t, 215), (away_t, W - 215)):
+        logo = imgs.get(TEAM_IMG.format(t["id"]))
+        if logo:
+            c.paste(logo, xx, top + 112, 132)
+        words, lines = t["name"].split(), []
+        for w_ in words:  # wrap into at most two lines
+            if lines and c.textlen(lines[-1] + " " + w_, 30, "Bold") <= 300:
+                lines[-1] += " " + w_
+            else:
+                lines.append(w_)
+        lines = lines[:2]
+        for i, line in enumerate(lines):
+            line, fs = c.fit(line, 30, "Bold", 320)
+            c.text(xx, top + 200 + i * 38, line, fs, "Bold", TEXT, "ma")
+
+    gh, ga = m["home"]["score"], m["away"]["score"]
+    c.text(cx, top + 108, f"{gh} - {ga}", 100, "ExtraBold", TEXT, "mm")
+    status = {"PEN": f"Penalties {m['pens'][0]}–{m['pens'][1]}" if m.get("pens") else "Penalties",
+              "AET": "After extra time"}.get(m["status"], "Full time")
+    c.text(cx, top + 182, status, 26, "SemiBold", MUTED, "mm")
+    ours = [s for s in ("home", "away") if m[s]["followed"]]
+    if len(ours) == 1:
+        us, them = (gh, ga) if ours[0] == "home" else (ga, gh)
+        if m["status"] == "PEN" and m.get("pens"):
+            us, them = (m["pens"][0], m["pens"][1]) if ours[0] == "home" else (m["pens"][1], m["pens"][0])
+        label, col = (("WIN", GREEN) if us > them else ("LOSS", RED) if us < them else ("DRAW", (110, 118, 132)))
+        w = c.textlen(label, 22, "ExtraBold") + 36
+        c.rect(cx - w / 2, top + 222, cx + w / 2, top + 260, col, r=19)
+        c.text(cx, top + 241, label, 22, "ExtraBold", (255, 255, 255), "mm")
+
+    ey = top + 310
+    if events:
+        c.line([(P + 32, ey - 4), (W - P - 32, ey - 4)], LINE, 2)
+        ey += 24
+    for e in events:
+        yy = ey + 22
+        kind = e["kind"]
+        if kind == "goal":
+            icon_ball(c, cx, yy, 13, (230, 70, 60) if e.get("og") else (250, 250, 250))
+        elif kind == "red":
+            (icon_second_yellow if e.get("second_yellow") else lambda c_, x_, y_: icon_card(c_, x_, y_, RED))(c, cx, yy)
+        elif kind == "miss":
+            icon_ball(c, cx, yy, 13, (120, 126, 138))
+        elif kind == "var":
+            icon_var(c, cx, yy)
+        main = e["player"]
+        tag = {"goal": " (OG)" if e.get("og") else " (pen)" if e.get("pen") else "",
+               "miss": " (pen missed)", "var": f" · {e.get('detail', '')}"}.get(kind, "")
+        minute = e["minute"]
+        mw = c.textlen(minute, 26, "SemiBold")
+        if e["home"]:
+            right = cx - 36
+            c.text(right, yy, minute, 26, "SemiBold", MUTED, "rm")
+            s, fs = c.fit(main + tag, 26, "SemiBold", right - mw - 12 - (P + 40))
+            c.text(right - mw - 12, yy, s, fs, "SemiBold", TEXT, "rm")
+        else:
+            left = cx + 36
+            s, fs = c.fit(main + tag, 26, "SemiBold", (W - P - 40) - left - mw - 12)
+            c.text(left, yy, s, fs, "SemiBold", TEXT, "lm")
+            c.text(left + c.textlen(s, fs, "SemiBold") + 12, yy, minute, 26, "SemiBold", MUTED, "lm")
+        ey += 48
+    y = top + ph + 26
+
+    # stats panel
+    rows = m.get("stats") or []
+    if rows:
+        sh = 96 + len(rows) * 80
+        c.rect(P, y, W - P, y + sh, PANEL, r=28)
+        c.text(cx, y + 46, "Match stats", 30, "Bold", TEXT, "mm")
+        yy = y + 104
+        bx0, bx1 = P + 40, W - P - 40
+        for label, h, a in rows:
+            hv, av = num(h), num(a)
+            hb = ab = False
+            if hv is not None and av is not None and hv != av:
+                lower = label in LOWER_IS_BETTER
+                hb = (hv < av) if lower else (hv > av)
+                ab = not hb
+            for val, better, col, left in ((str(h), hb, hc, True), (str(a), ab, ac, False)):
+                w = c.textlen(val, 26, "Bold") + 24
+                x0 = bx0 if left else bx1 - w
+                if better:
+                    c.rect(x0, yy - 19, x0 + w, yy + 19, col, r=19)
+                c.text(x0 + w / 2, yy, val, 26, "Bold", ink_on(col) if better else TEXT, "mm")
+            c.text(cx, yy, label, 25, "Medium", MUTED, "mm")
+            by = yy + 32
+            total = (hv or 0) + (av or 0)
+            mid = cx if not total else bx0 + (bx1 - bx0) * (hv or 0) / total
+            gap = 4
+            mid = min(max(mid, bx0 + 8 + gap), bx1 - 8 - gap)
+            c.rect(bx0, by - 4, mid - gap, by + 4, hc, r=4)
+            c.rect(mid + gap, by - 4, bx1, by + 4, ac, r=4)
+            yy += 80
+        y += sh + 26
+
+    # player of the match
+    if m.get("motm") and m["motm"][0]:
+        name, rating = m["motm"]
+        c.rect(P, y, W - P, y + 150, PANEL, r=28)
+        photo = imgs.get(PLAYER_IMG.format(motm_id(raw)))
+        c.circle(P + 96, y + 75, 50, PHOTO_BG)
+        if photo:
+            c.paste(photo, P + 96, y + 75, 100, circle=True, bg=PHOTO_BG)
+        icon_star(c, P + 136, y + 38, 14)
+        c.text(P + 170, y + 48, "PLAYER OF THE MATCH", 22, "Bold", MUTED, "lm")
+        nm, fs = c.fit(name, 38, "ExtraBold", W - P - 170 - 190)
+        c.text(P + 170, y + 92, nm, fs, "ExtraBold", TEXT, "lm")
+        if rating:
+            badge(c, W - P - 90, y + 75, rating, 34, 104)
+        y += 150 + 22
+
+    c.text(cx, y + 14, "Data: FotMob", 20, "Medium", FAINT, "mm")
+    return c.png(y + 40)
+
+
+# ------------------------------------------------------------- lineups ----
+def team_bar(c, team, team_id, y, imgs):
+    P = 24
+    c.rect(P, y, W - P, y + 84, PANEL, r=20)
+    logo = imgs.get(TEAM_IMG.format(team_id))
+    x = P + 24
+    if logo:
+        c.paste(logo, x + 26, y + 42, 52)
+        x += 68
+    name, fs = c.fit(team.get("name", ""), 32, "Bold", 520)
+    c.text(x, y + 42, name, fs, "Bold", TEXT, "lm")
+    x += c.textlen(name, fs, "Bold") + 18
+    r = None
+    try:
+        r = float(team.get("rating"))
+    except (TypeError, ValueError):
+        pass
+    if r is not None:
+        bw = badge(c, 0, -1000, r, 24)  # measure off-canvas
+        badge(c, x + bw / 2, y + 42, r, 24)
+    if team.get("formation"):
+        c.text(W - P - 28, y + 42, team["formation"], 30, "Bold", MUTED, "rm")
+    return y + 84
+
+
+def draw_pitch(c, x0, y0, x1, y1):
+    c.rect(x0, y0, x1, y1, PITCH, r=18)
+    lw = 2
+    mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+    w = x1 - x0
+    c.rect(x0 + 14, y0 + 14, x1 - 14, y1 - 14, None, r=6, outline=PITCH_LINE, width=lw)
+    c.line([(x0 + 14, my), (x1 - 14, my)], PITCH_LINE, lw)
+    c.circle(mx, my, 92, None, PITCH_LINE, lw)
+    c.circle(mx, my, 5, PITCH_LINE)
+    for top in (True, False):
+        edge = y0 + 14 if top else y1 - 14
+        sign = 1 if top else -1
+        bw, bd = w * 0.56, 150
+        gw, gd = w * 0.26, 54
+        ya, yb = sorted((edge, edge + sign * bd))
+        c.rect(mx - bw / 2, ya, mx + bw / 2, yb, None, outline=PITCH_LINE, width=lw)
+        ya, yb = sorted((edge, edge + sign * gd))
+        c.rect(mx - gw / 2, ya, mx + gw / 2, yb, None, outline=PITCH_LINE, width=lw)
+        spot = edge + sign * 104
+        c.arc(mx, spot, 80, 37 if top else 217, 143 if top else 323, PITCH_LINE, lw)
+
+
+def draw_player(c, p, cx, cy, imgs, star_id, d=74):
+    ev = perf_events(p)
+    rating = player_rating(p)
+    photo = imgs.get(PLAYER_IMG.format(p["id"]))
+    c.circle(cx, cy, d / 2 + 3, (70, 78, 92))
+    if photo:
+        c.circle(cx, cy, d / 2, PHOTO_BG)
+        c.paste(photo, cx, cy, d, circle=True, bg=PHOTO_BG)
+    else:
+        c.circle(cx, cy, d / 2, PANEL_2)
+        c.text(cx, cy, str(p.get("shirtNumber") or "?"), 30, "Bold", TEXT, "mm")
+
+    # icons around the photo
+    goals = sum(1 for t in ev if t in ("goal", "penaltyGoal"))
+    own = sum(1 for t in ev if "own" in t.lower())
+    for i in range(goals + own):
+        icon_ball(c, cx + d / 2 - 2 - i * 18, cy - d / 2 + 8, 12,
+                  (230, 70, 60) if i >= goals else (250, 250, 250))
+    if "assist" in ev:
+        icon_assist(c, cx + d / 2 + 2, cy + 16)
+    if "secondYellow" in ev:
+        icon_second_yellow(c, cx - d / 2 + 6, cy - d / 2 + 10, 20)
+    elif "redCard" in ev:
+        icon_card(c, cx - d / 2 + 6, cy - d / 2 + 10, RED, 20)
+    elif "yellowCard" in ev:
+        icon_card(c, cx - d / 2 + 6, cy - d / 2 + 10, YELLOW, 20)
+    subs = sub_events(p)
+    if any(s.get("type") == "subOut" for s in subs):
+        icon_sub(c, cx - d / 2 - 2, cy + 16, False)
+    elif any(s.get("type") == "subIn" for s in subs):
+        icon_sub(c, cx - d / 2 - 2, cy + 16, True)
+
+    bw = badge(c, cx, cy + d / 2 + 2, rating, 20, 52)
+    if star_id and p["id"] == star_id:
+        icon_star(c, cx + bw / 2 + 14, cy + d / 2 + 2, 11)
+
+    num_s = str(p.get("shirtNumber") or "")
+    name, fs = c.fit(short_name(p), 22, "SemiBold", 168 - c.textlen(num_s + " ", 20, "Medium"))
+    nw = c.textlen(num_s + " ", 20, "Medium")
+    total = nw + c.textlen(name, fs, "SemiBold")
+    x = cx - total / 2
+    ny = cy + d / 2 + 36
+    c.text(x, ny, num_s + " ", 20, "Medium", MUTED, "lm")
+    c.text(x + nw, ny, name, fs, "SemiBold", TEXT, "lm")
+
+
+def lineup_image(raw, imgs):
+    lu = raw["content"]["lineup"]
+    home, away = lu["homeTeam"], lu["awayTeam"]
+    hid, aid = raw["header"]["teams"][0]["id"], raw["header"]["teams"][1]["id"]
+    star = motm_id(raw)
+    c = Canvas(3400)
+    P = 24
+    y = team_bar(c, home, hid, 24, imgs) + 12
+
+    half = 760
+    top, bottom = y, y + 2 * half
+    draw_pitch(c, P, top, W - P, bottom)
+    span = W - 2 * P - 150
+
+    def place(starters, first, last):
+        """Each line of the formation (GK, defence, midfield...) gets an even
+        share of the half, from `first` (goalkeeper) to `last` (forwards)."""
+        ps = [p for p in starters or [] if "x" in (p.get("verticalLayout") or {})]
+        keys = sorted({round(p["verticalLayout"]["y"] * 20) for p in ps})
+        step = (last - first) / max(1, len(keys) - 1)
+        d = max(56, min(74, abs(step) - 62))
+        for p in ps:
+            yield p, keys.index(round(p["verticalLayout"]["y"] * 20)) * step + first, d
+
+    for p, py, d in place(home.get("starters"), top + 66, top + half - 92):
+        draw_player(c, p, P + 75 + p["verticalLayout"]["x"] * span, py, imgs, star, d)
+    for p, py, d in place(away.get("starters"), bottom - 110, top + half + 58):
+        # away team attacks upwards: mirror left/right too
+        draw_player(c, p, P + 75 + (1 - p["verticalLayout"]["x"]) * span, py, imgs, star, d)
+    y = bottom + 12
+    y = team_bar(c, away, aid, y, imgs) + 20
+
+    # substitutes who came on
+    cols = []
+    for team in (home, away):
+        played = [s for s in team.get("subs") or [] if any(e.get("type") == "subIn" for e in sub_events(s))]
+        played.sort(key=lambda s: min(e.get("time") or 0 for e in sub_events(s)))
+        cols.append(played)
+    rows = max(len(cols[0]), len(cols[1]))
+    if rows:
+        ph = 76 + rows * 72
+        c.rect(P, y, W - P, y + ph, PANEL, r=20)
+        c.text(W / 2, y + 38, "Substitutes", 28, "Bold", TEXT, "mm")
+        colw = (W - 2 * P) / 2
+        for ci, players in enumerate(cols):
+            x0 = P + ci * colw
+            for ri, s in enumerate(players):
+                yy = y + 102 + ri * 72
+                t = min(e.get("time") or 0 for e in sub_events(s) if e.get("type") == "subIn")
+                icon_sub(c, x0 + 34, yy, True)
+                c.text(x0 + 54, yy, f"{t}'", 22, "SemiBold", MUTED, "lm")
+                photo = imgs.get(PLAYER_IMG.format(s["id"]))
+                px = x0 + 124
+                c.circle(px, yy, 26, PHOTO_BG if photo else PANEL_2)
+                if photo:
+                    c.paste(photo, px, yy, 52, circle=True, bg=PHOTO_BG)
+                bwid = 54
+                name, fs = c.fit(short_name(s), 24, "SemiBold", colw - 124 - 34 - bwid - 34)
+                c.text(px + 38, yy, name, fs, "SemiBold", TEXT, "lm")
+                ev = perf_events(s)
+                ix = px + 38 + c.textlen(name, fs, "SemiBold") + 16
+                for t_ in ev:
+                    if ix > x0 + colw - bwid - 40:
+                        break
+                    if t_ in ("goal", "penaltyGoal"):
+                        icon_ball(c, ix, yy, 11)
+                    elif t_ == "assist":
+                        icon_assist(c, ix, yy, 10)
+                    elif t_ == "yellowCard":
+                        icon_card(c, ix, yy, YELLOW, 18)
+                    elif t_ in ("redCard", "secondYellow"):
+                        icon_card(c, ix, yy, RED, 18)
+                    else:
+                        continue
+                    ix += 26
+                badge(c, x0 + colw - 24 - bwid / 2, yy, player_rating(s), 21, bwid)
+        y += ph + 16
+    c.text(W / 2, y + 12, "Ratings: FotMob", 20, "Medium", FAINT, "mm")
+    return c.png(y + 36)
+
+
+def render_all(m, raw, tz):
+    """Returns [(filename, png_bytes, caption_hint)] — card always, pitch when lineups exist."""
+    imgs = fetch_many(wanted_images(raw))
+    out = [("match.png", match_card(m, raw, tz, imgs))]
+    lu = (raw.get("content") or {}).get("lineup") or {}
+    if (lu.get("homeTeam") or {}).get("starters") and (lu.get("awayTeam") or {}).get("starters"):
+        out.append(("lineups.png", lineup_image(raw, imgs)))
+    return out

@@ -38,6 +38,7 @@ ESPN = "https://site.api.espn.com/apis/site/v2/sports/soccer/all"
 UA = "football-report/2.0"
 CONFIG_FILE = Path(os.getenv("CONFIG_FILE", "teams.json"))
 STATE_FILE = Path(os.getenv("STATE_FILE", "state.json"))
+PREVIEW_DIR = Path(os.getenv("PREVIEW_DIR", "preview"))  # dry runs save the images here
 
 HIGHLIGHT_WAIT = timedelta(hours=30)  # stop looking for video/link after this
 SAME_MATCH = timedelta(minutes=30)    # FotMob and ESPN kickoff times may differ slightly
@@ -149,35 +150,46 @@ def from_fotmob(d, followed_ids):
                    else "AET" if "extra" in long_ or short.lower() in ("aet", "ae") else "FT")
 
     names = {True: home["name"], False: away["name"]}
-    timeline, prev = [], (0, 0)
+    timeline, structured, prev = [], [], (0, 0)
     for e in events:
         if e.get("isPenaltyShootoutEvent"):
             continue
         typ = e.get("type", "")
         when = minute_str(e.get("time"), e.get("overloadTime"))
-        who = escape(e.get("nameStr") or (e.get("player") or {}).get("name") or "?")
-        side = names[bool(e.get("isHome"))]
+        name = e.get("nameStr") or (e.get("player") or {}).get("name") or "?"
+        who = escape(name)
+        is_home = bool(e.get("isHome"))
+        side = names[is_home]
         if typ == "Goal":
             ns = e.get("newScore") or [e.get("homeScore"), e.get("awayScore")]
             if None in ns:
                 continue
             ns = (int(ns[0]), int(ns[1]))
-            scorer_side = home["name"] if ns[0] > prev[0] else away["name"]
+            home_scored = ns[0] > prev[0]
+            scorer_side = home["name"] if home_scored else away["name"]
             prev = ns
             desc = (e.get("goalDescription") or "").lower()
-            tag = " (OG)" if e.get("ownGoal") else " (pen)" if "penalty" in desc else ""
+            og, pen = bool(e.get("ownGoal")), "penalty" in desc
+            tag = " (OG)" if og else " (pen)" if pen else ""
             assist = e.get("assistInput")
-            extra = f", assist {escape(assist)}" if assist and not e.get("ownGoal") else ""
+            extra = f", assist {escape(assist)}" if assist and not og else ""
             timeline.append(f"⚽ {when} <b>{who}</b>{tag}{extra} · {escape(scorer_side)} · {ns[0]}–{ns[1]}")
+            structured.append({"kind": "goal", "home": home_scored, "minute": when, "player": name,
+                               "og": og, "pen": pen, "score": ns})
         elif "miss" in typ.lower() and "pen" in typ.lower():
             timeline.append(f"❌ {when} Penalty missed: {who} ({escape(side)})")
+            structured.append({"kind": "miss", "home": is_home, "minute": when, "player": name})
         elif typ == "Card" and e.get("card") in ("Red", "YellowRed"):
-            note = " (2nd yellow)" if e.get("card") == "YellowRed" else ""
-            timeline.append(f"🟥 {when} {who}{note} ({escape(side)})")
+            second = e.get("card") == "YellowRed"
+            timeline.append(f"🟥 {when} {who}{' (2nd yellow)' if second else ''} ({escape(side)})")
+            structured.append({"kind": "red", "home": is_home, "minute": when, "player": name,
+                               "second_yellow": second})
         elif typ == "VAR":
             decision = ", ".join(((e.get("VAR") or {}).get("decision") or {}).get("value") or [])
             if decision:
                 timeline.append(f"📺 {when} VAR: {escape(decision)} ({escape(side)})")
+                structured.append({"kind": "var", "home": is_home, "minute": when, "player": name,
+                                   "detail": decision})
 
     stats = []
     groups = ((((d.get("content") or {}).get("stats") or {}).get("Periods") or {}).get("All") or {}).get("stats") or []
@@ -222,8 +234,9 @@ def from_fotmob(d, followed_ids):
         home={"name": home["name"], "score": int(home.get("score") or 0), "followed": home["id"] in followed_ids},
         away={"name": away["name"], "score": int(away.get("score") or 0), "followed": away["id"] in followed_ids},
         league=general.get("leagueName", ""), round=f"Round {rnd}" if rnd.isdigit() else rnd,
-        timeline=timeline, stats=stats, ratings=ratings, motm=motm,
+        timeline=timeline, events=structured, stats=stats, ratings=ratings, motm=motm,
         fotmob_league=general.get("parentLeagueId") or general.get("leagueId"),
+        raw=d,
     )
 
 
@@ -464,16 +477,29 @@ def fit_for_telegram(src, duration, workdir):
     raise RuntimeError("couldn't get the video under 50 MB")
 
 
-def multipart(fields, file_field, file_path):
+def multipart(fields, file_field, filename, content, content_type):
     boundary = uuid.uuid4().hex
     body = bytearray()
     for k, v in fields.items():
         body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").encode()
     body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{file_field}\"; "
-             f"filename=\"{file_path.name}\"\r\nContent-Type: video/mp4\r\n\r\n").encode()
-    body += file_path.read_bytes()
+             f"filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n").encode()
+    body += content
     body += f"\r\n--{boundary}--\r\n".encode()
     return bytes(body), f"multipart/form-data; boundary={boundary}"
+
+
+def send_photo(png, filename, caption, dry):
+    if dry:
+        out = PREVIEW_DIR / filename
+        PREVIEW_DIR.mkdir(exist_ok=True)
+        out.write_bytes(png)
+        print(f"[dry run] would send image {out} ({len(png) / 1e3:.0f} KB): {caption}\n" + "-" * 40)
+        return
+    fields = {"chat_id": os.environ["TELEGRAM_CHAT_ID"], "caption": caption, "parse_mode": "HTML"}
+    body, ctype = multipart(fields, "photo", filename, png, "image/png")
+    http(f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}/sendPhoto",
+         data=body, headers={"Content-Type": ctype}, timeout=120)
 
 
 def send_video(video, caption, dry):
@@ -492,7 +518,7 @@ def send_video(video, caption, dry):
         fields.update({k: v for k, v in info.items() if v})
         if "duration" not in fields and video["duration"]:
             fields["duration"] = video["duration"]
-        body, ctype = multipart(fields, "video", path)
+        body, ctype = multipart(fields, "video", path.name, path.read_bytes(), "video/mp4")
         http(f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}/sendVideo",
              data=body, headers={"Content-Type": ctype}, timeout=300)
 
@@ -595,6 +621,42 @@ def find_matches(cfg, day, tz):
     return sorted(matches, key=lambda m: m["kickoff"])
 
 
+def report_caption(m):
+    home, away = m["home"], m["away"]
+    ours = [s for s in (home, away) if s["followed"]]
+    emoji = "⚽"
+    if len(ours) == 1:
+        us, them = (home["score"], away["score"]) if ours[0] is home else (away["score"], home["score"])
+        emoji = "✅" if us > them else "❌" if us < them else "🟰"
+    league = " · ".join(x for x in (m["league"], m["round"]) if x)
+    return f"{emoji} <b>{escape(home['name'])} {home['score']}–{away['score']} {escape(away['name'])}</b>\n{escape(league)}"
+
+
+def send_report(m, tz, link, dry, on_first_sent):
+    """Images (match card + lineups pitch) when FotMob data is there; the text
+    report if FotMob is down or drawing the images fails."""
+    images = []
+    if m.get("raw"):
+        try:
+            import render  # needs Pillow; only imported when used
+            images = render.render_all(m, m["raw"], tz)
+        except Exception as e:
+            print(f"  warning: couldn't draw images, sending text instead: {type(e).__name__}: {e}")
+    if not images:
+        text = build_report(m, tz)
+        if link:
+            text += "\n\n" + youtube_text(link)
+        tg_send(text, dry)
+        return
+    captions = [report_caption(m), "📋 <b>Lineups & ratings</b>"]
+    for i, (filename, png) in enumerate(images):
+        send_photo(png, filename, captions[min(i, 1)], dry)
+        if i == 0:
+            on_first_sent()  # the score is out: never resend the report after this
+    if link:
+        tg_send(youtube_text(link), dry)
+
+
 def process(c, cfg, tz, state, persist, testing, dry):
     teams = [t for t in cfg["teams"] if t["name"] in c["teams"]]
     fotmob_ids = {t["fotmob"] for t in cfg["teams"] if t.get("fotmob") is not None}
@@ -626,10 +688,7 @@ def process(c, cfg, tz, state, persist, testing, dry):
     link = find_youtube(m, teams, cfg) if looking and not st.get("link_sent") and not videos else None
 
     if not st.get("report_sent"):
-        text = build_report(m, tz)
-        if link:
-            text += "\n\n" + youtube_text(link)
-        tg_send(text, dry)
+        send_report(m, tz, link, dry, on_first_sent=lambda: (st.update(report_sent=True), persist()))
         st["report_sent"] = True
         st["link_sent"] = bool(link)
         persist()  # saved right away, so a later failure can't cause a resend

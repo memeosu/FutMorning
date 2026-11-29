@@ -26,10 +26,16 @@ concurrency:
 
 jobs:
   report:
-    runs-on: ubuntu-latest   # has python3 built in; ffmpeg is installed only when a video needs shrinking
+    runs-on: ubuntu-latest   # ffmpeg is installed only when a video needs shrinking
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install --quiet pillow   # draws the match card and lineups images
 
       - name: Run bot
         env:
@@ -37,7 +43,15 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           DATE: ${{ inputs.date }}
           DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
-        run: python3 bot.py ${DATE:+--date "$DATE"} $DRY_RUN
+        run: python bot.py ${DATE:+--date "$DATE"} $DRY_RUN
+
+      - name: Keep dry-run images
+        if: inputs.dry_run
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview
+          path: preview/
+          if-no-files-found: ignore
 
       - name: Save state
         if: always()         # keep what was sent even if one match errored

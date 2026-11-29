@@ -2,9 +2,10 @@
 
 Runs free on GitHub Actions (your PC can be off), no API keys needed. Every morning it looks at the teams in `teams.json`, picks today's matches that **kicked off between 01:00 and 08:00 Singapore time**, and for each finished one sends:
 
-1. **Report**: score, goal timeline with running score (pens, own goals, missed pens, reds, VAR), team stats (xG, big chances, shots, passes...), FotMob player ratings and player of the match
-2. **Highlights video** played right in Telegram (from ESPN, shrunk under Telegram's 50 MB limit when needed)
-3. **YouTube highlights link** instead, when ESPN has no video for that match
+1. **Match card image**: logos, score, scorers/red cards/VAR, team stats with comparison bars (xG, big chances, shots, passes...), player of the match
+2. **Lineups image**: both teams on a pitch in formation with photos, colour-coded FotMob ratings, goal/assist/card/sub icons, and the substitutes
+3. **Highlights video** played right in Telegram (from ESPN, shrunk under Telegram's 50 MB limit when needed)
+4. **YouTube highlights link** instead, when ESPN has no video for that match
 
 Runs at 07:05 and 07:35 (everything by 08:00), plus 09:05 for anything posted late. Each item is sent once: `state.json` keeps track.
 
