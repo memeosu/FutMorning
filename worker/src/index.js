@@ -50,6 +50,7 @@ const COMMANDS = [
   ["last", "Last result"],
   ["table", "League table"],
   ["settings", "Teams, order and morning window, with buttons"],
+  ["clear", "Clear this chat"],
   ["teams", "Your teams and settings"],
   ["follow", "Follow a team: /follow Liverpool"],
   ["unfollow", "Stop following a team"],
@@ -64,6 +65,7 @@ function help(u) {
   return [
     "<b>Commands</b>",
     "/settings: your teams, their order and your morning window, with buttons",
+    "/clear: delete the bot's messages and your commands from this chat",
     "/next: next match for each of your teams",
     "/last: last result, with a button for the full card + highlights",
     "/table: league table",
@@ -416,6 +418,8 @@ async function handleUpdate(update, env) {
         await showTable(env, user, Number(arg), q.message.message_id);
       } else if (action === "st" && active) {
         note = await settingsAction(env, user, q.data.split(":").slice(1), q.message.message_id);
+      } else if (action === "clr" && active) {
+        note = await clearAction(env, user, arg, q.message.message_id);
       } else if (action === "go" && active) {
         const go = { next: () => cmdNext(env, user, ""), table: () => cmdTable(env, user, ""), report: () => cmdReport(env, user, "") }[arg];
         if (go) await go();
@@ -451,6 +455,8 @@ async function handleUpdate(update, env) {
       table: () => cmdTable(env, user, arg),
       teams: () => cmdTeams(env, user),
       settings: () => cmdSettings(env, user),
+      clear: () => send(env, chat, "🧹 Clear this chat? The bot's messages and your commands from the last 48 hours are deleted.",
+        { reply_markup: CLEAR_CONFIRM("clr:no") }),
       follow: () => cmdFollow(env, user, arg),
       unfollow: () => cmdUnfollow(env, user, arg),
       timezone: () => cmdTimezone(env, user, arg),
@@ -537,6 +543,9 @@ async function settingsView(env, user) {
   rows.push(WINDOWS.map((w) => ({ text: (w === current ? "✓ " : "") + w.replace("-", "–"), callback_data: `st:win:${w.replace(/:/g, "")}` })).slice(0, 2));
   rows.push(WINDOWS.map((w) => ({ text: (w === current ? "✓ " : "") + w.replace("-", "–"), callback_data: `st:win:${w.replace(/:/g, "")}` })).slice(2));
   rows.push([
+    { text: "🧹 Clear chat", callback_data: "clr:ask" },
+  ]);
+  rows.push([
     { text: "📅 Next", callback_data: "go:next" },
     { text: "🏆 Table", callback_data: "go:table" },
     { text: "🎬 Report", callback_data: "go:report" },
@@ -588,6 +597,40 @@ async function settingsAction(env, user, [what, arg, confirm], messageId) {
   await tg(env, "editMessageText", { chat_id: user.chat_id, message_id: messageId, text: v.text, parse_mode: "HTML", reply_markup: v.reply_markup })
     .catch((e) => { if (!/not modified/i.test(e.message)) throw e; });
   return note;
+}
+
+// ---------------------------------------------------------------- /clear ----
+// Telegram lets a bot delete messages in a private chat for 48 hours, its own and
+// the user's; every message id is already recorded for the morning clean-up.
+const CLEAR_CONFIRM = (cancel) => ({ inline_keyboard: [[
+  { text: "🧹 Yes, clear chat", callback_data: "clr:yes" },
+  { text: "Cancel", callback_data: cancel },
+]] });
+
+async function clearAction(env, user, arg, messageId) {
+  if (arg === "ask") { // from /settings: confirm in place
+    await tg(env, "editMessageReplyMarkup", { chat_id: user.chat_id, message_id: messageId, reply_markup: CLEAR_CONFIRM("st:back") });
+    return "";
+  }
+  if (arg === "no") { // from /clear: drop the question
+    await tg(env, "deleteMessages", { chat_id: user.chat_id, message_ids: [messageId] }).catch(() => {});
+    return "";
+  }
+  if (arg !== "yes") return "";
+  const { results } = await env.DB.prepare("SELECT message_id FROM messages WHERE chat_id = ? AND t > ?")
+    .bind(user.chat_id, Date.now() - 47 * 3600e3).all();
+  const ids = [...new Set([...results.map((r) => r.message_id), messageId])];
+  let failed = 0;
+  for (let i = 0; i < ids.length; i += 100) {
+    try {
+      await tg(env, "deleteMessages", { chat_id: user.chat_id, message_ids: ids.slice(i, i + 100) });
+    } catch (e) {
+      failed++;
+      console.log("clear failed", user.chat_id, e.message);
+    }
+  }
+  await env.DB.prepare("DELETE FROM messages WHERE chat_id = ?").bind(user.chat_id).run();
+  return failed ? "Some messages couldn't be deleted (older than 48 hours?)" : `Cleared ${ids.length} messages`;
 }
 
 // Teams to answer about: the one named in the command, or all of the user's teams.
@@ -867,7 +910,7 @@ function leagueTable(d, teamId) {
 
 // ---------------------------------------------------------------- ESPN ----
 // Telegram's command menu, updated once after a deploy that changes it.
-const COMMANDS_VERSION = "2";
+const COMMANDS_VERSION = "3";
 async function updateCommands(env) {
   const row = await env.DB.prepare("SELECT value FROM state WHERE key = '_commands'").first();
   if (row?.value === JSON.stringify(COMMANDS_VERSION)) return;
