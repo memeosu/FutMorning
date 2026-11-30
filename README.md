@@ -15,7 +15,7 @@ Each person follows their own teams, and every morning gets the matches that **k
 1. **Match card image**: logos, score, scorers/red cards/VAR, team stats with comparison bars (xG, big chances, shots, passes...), player of the match, next match
 2. **Lineups image**: both teams on a pitch in formation with photos, colour-coded FotMob ratings, goal/assist/card/sub icons, and the substitutes
 3. **Highlights video** played right in Telegram (from ESPN, shrunk under Telegram's 50 MB limit when needed)
-4. **YouTube highlights link** instead, when ESPN has no video for that match
+4. **YouTube highlights link** instead, when ESPN has no video for that match. It works for any team you follow: the link comes from the club's own channel, or the league's (Premier League, Serie A...)
 
 Commands like `/next`, `/last` and `/table` answer at any time. Everything is free and runs in the cloud, so your PC can be off. Each person's chat is cleared each morning before the new reports.
 
@@ -33,7 +33,7 @@ The Worker checks every hour. It starts the workflow only when someone is in the
 |---|---|---|
 | FotMob | The report, fixtures, tables | If it fails, the report comes from ESPN instead (no ratings or xG that day) |
 | ESPN | Video clips | Only where ESPN has the rights: LaLiga yes, Champions League and Premier League no |
-| YouTube RSS | Highlights link | Channels in `settings.json` |
+| YouTube | Highlights link | Channels in `settings.json` first, then a YouTube search that only accepts videos posted after kickoff by a verified channel named after one of the two clubs or the league |
 
 If a data source fails, a ⚠️ message with the error is sent to you.
 
@@ -70,7 +70,7 @@ Change a number, then run `npx wrangler deploy` in `worker/`.
 Shared by everyone:
 
 - `all_clips`: `false` sends just the highlights video. `true` also sends ESPN's individual goal/red-card clips.
-- `team_channels`: YouTube channels for a team's highlights link, keyed by FotMob team id (the number in `fotmob.com/teams/8633/...`; 8633 is Real Madrid). To find a channel id: channel page → View source → search `channelId`.
+- `team_channels`: YouTube channels for a team's highlights link, keyed by FotMob team id (the number in `fotmob.com/teams/8633/...`; 8633 is Real Madrid). To find a channel id: channel page → View source → search `channelId`. Optional: without one, the bot searches YouTube for the club's or league's own upload.
 - `league_channels`: YouTube channels checked for every match in a league, keyed by FotMob league id (`fotmob.com/leagues/87/...`; 87 is LaLiga).
 - `aliases`: a YouTube video only counts if its title names both teams. If a channel writes a team differently, add it, e.g. `"Tottenham": ["Spurs"]`.
 - `short_names`: shorter names for the reports, e.g. `"Athletic Club": "Athletic"`.
@@ -94,7 +94,8 @@ When the GitHub token expires, `/report` replies with a "GitHub … 401" error: 
 
 ## Limits
 
-- No video for competitions ESPN doesn't cover; you get the YouTube link then (if a channel in `settings.json` posts one).
+- No video for competitions ESPN doesn't cover; you get the YouTube link then. If neither club nor the league has uploaded highlights within 30 hours, nothing is sent.
+- New clubs are found with a YouTube search; channels in `settings.json` keep working either way.
 - Videos over 50 MB are re-encoded on the GitHub server, which adds about a minute to that run.
 - A match not finished 5 hours after your window ends is skipped (use `/report` later).
 - Free plans: Cloudflare allows 100,000 requests and 5 million database reads a day. GitHub gives 2,000 Actions minutes a month per account, shared by your private repos; a match morning takes a few runs of 1–3 minutes. Logs: `npx wrangler tail` in `worker/`.

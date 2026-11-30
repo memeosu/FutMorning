@@ -457,7 +457,122 @@ def find_youtube(m, teams, cfg):
             continue
         if found:
             return found
+    try:  # no channel has it: search YouTube for the clubs' own uploads
+        return search_youtube(m, teams, cfg)
+    except Exception as e:
+        print(f"  warning: YouTube search failed: {e}")
+        return None
+
+
+YT_SEARCH = "https://www.youtube.com/results"
+BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
+CHANNEL_NOISE = {"fc", "cf", "afc", "sc", "ac", "official", "ea", "sports", "tv"}
+SEARCH_HL_WORDS = HL_WORDS | {"highlight", "resumo", "sintesi", "zusammenfassung"}
+GENERIC = {"fc", "cf", "cd", "ud", "rcd", "sd", "afc", "sc", "ac", "sv", "club", "de", "the"}
+AGE_UNITS = [("second", 1), ("sec", 1), ("minute", 60), ("min", 60), ("month", 2592000), ("mo", 2592000),
+             ("hour", 3600), ("hr", 3600), ("h", 3600), ("day", 86400), ("d", 86400),
+             ("week", 604800), ("w", 604800), ("year", 31536000), ("y", 31536000), ("m", 60), ("s", 1)]
+
+
+def yt_initial_data(page):
+    """The JSON that YouTube embeds in a results page (two layouts seen)."""
+    for pat in (r"var ytInitialData\s*=\s*", r'id="yt-initial-data"[^>]*>'):
+        hit = re.search(pat, page)
+        if hit:
+            return json.JSONDecoder().raw_decode(page[hit.end():].lstrip())[0]
+    raise RuntimeError("no ytInitialData in the results page")
+
+
+def video_renderers(o):
+    if isinstance(o, dict):
+        if "videoRenderer" in o:
+            yield o["videoRenderer"]
+        for v in o.values():
+            yield from video_renderers(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from video_renderers(v)
+
+
+def age_seconds(text):
+    """'2h ago', '35 minutes ago', 'Streamed 1 day ago' -> seconds, or None."""
+    hit = re.search(r"(\d+)\s*([a-z]+)", (text or "").lower())
+    if not hit:
+        return None
+    word = hit.group(2)
+    for unit, secs in AGE_UNITS:
+        if word == unit or word == unit + "s" or (len(unit) > 2 and word.startswith(unit)):
+            return int(hit.group(1)) * secs
     return None
+
+
+def length_seconds(text):
+    parts = [int(p) for p in (text or "").split(":") if p.isdigit()]
+    return sum(p * 60 ** i for i, p in enumerate(reversed(parts))) if parts else None
+
+
+def club_channel(channel, club, cfg):
+    """True if a channel name is the club's own name, e.g. 'Man City' or 'Chelsea FC'."""
+    words = {t for w in [club] + cfg.get("aliases", {}).get(club, []) + [short_team(club, cfg)]
+             for t in norm(w).split()}
+    ch = set(norm(channel).split()) - CHANNEL_NOISE
+    return bool(ch) and ch <= words
+
+
+def official_channel(channel, league):
+    """True for a league's own channel, e.g. 'Serie A' or 'LALIGA EA SPORTS' for LaLiga."""
+    lg = set(norm(league).split()) - GENERIC
+    ch = set(norm(channel).split())
+    return bool(lg) and lg <= ch and not (ch - lg - CHANNEL_NOISE)
+
+
+def side_words(name, cfg):
+    """Every word of a team's names, e.g. Deportivo A Coruna -> {deportivo, coruna}."""
+    names = [name, short_team(name, cfg)] + cfg.get("aliases", {}).get(name, [])
+    return {t for n in names for t in norm(n).split() if t not in GENERIC and len(t) >= 3}
+
+
+def search_page(query):
+    for attempt in range(2):  # YouTube now and then sends a page without results
+        page = http(YT_SEARCH, params={"search_query": query, "hl": "en", "gl": "US"},
+                    headers={"User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9"}).decode("utf-8")
+        if '"videoRenderer"' in page:
+            break
+    return page
+
+
+def search_youtube(m, teams, cfg, page=None, now=None):
+    """Highlights uploaded by either club's own verified channel, the followed club first.
+    YouTube search has no API key here, so only uploads that pass every check count."""
+    names = [m["home"]["name"], m["away"]["name"]]
+    if page is None:
+        page = search_page(f"{names[0]} {names[1]} highlights")
+    since = ((now or datetime.now(timezone.utc)) - m["kickoff"]).total_seconds() + 3600  # 'ago' is rounded
+    sides = [side_words(n, cfg) for n in names]
+    followed = {norm(t["name"]).strip() for t in teams if t.get("name")}
+    clubs = sorted(names, key=lambda n: norm(n).strip() not in followed)  # followed club first
+    hits = {}
+    for v in video_renderers(yt_initial_data(page)):
+        title = "".join(r.get("text", "") for r in v.get("title", {}).get("runs", []))
+        owner = (v.get("ownerText", {}).get("runs") or [{}])[0].get("text", "")
+        verified = any("VERIFIED" in (b.get("metadataBadgeRenderer", {}).get("style") or "")
+                       for b in v.get("ownerBadges", []))
+        age = age_seconds(v.get("publishedTimeText", {}).get("simpleText"))
+        length = length_seconds(v.get("lengthText", {}).get("simpleText"))
+        words = set(norm(title).split())
+        if not (verified and v.get("videoId") and age is not None and age <= since and length and length <= 1200):
+            continue
+        if (words & BAD_WORDS) or not all(words & tok for tok in sides):
+            continue
+        if not words & SEARCH_HL_WORDS:  # press conferences, reactions... name both teams too
+            continue
+        found = (title, f"https://www.youtube.com/watch?v={v['videoId']}")
+        for rank, club in enumerate(clubs):
+            if club_channel(owner, club, cfg):
+                hits.setdefault(rank, found)
+        if official_channel(owner, m.get("league") or ""):
+            hits.setdefault(len(clubs), found)
+    return hits[min(hits)] if hits else None
 
 
 # -------------------------------------------------------------- video ----
