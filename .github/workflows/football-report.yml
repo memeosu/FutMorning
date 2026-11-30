@@ -47,6 +47,13 @@ jobs:
 
       - run: pip install --quiet pillow   # draws the match card and lineups images
 
+      - name: Video sources
+        env:
+          VIDEO_SOURCES: ${{ secrets.VIDEO_SOURCES }}
+        run: |
+          # not in the repo: written from the secret (base64 of sources.py) when it's set
+          if [ -n "$VIDEO_SOURCES" ]; then echo "$VIDEO_SOURCES" | base64 -d > sources.py; fi
+
       - name: Run bot
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}

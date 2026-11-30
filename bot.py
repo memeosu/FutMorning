@@ -5,10 +5,10 @@ For every user of the bot (kept by the Cloudflare Worker in worker/), finds the
 matches of their teams that kicked off inside their morning window (default
 01:00-08:00 their time) and, once each is finished, sends:
   1. Score, timeline, team stats (xG, big chances...), FotMob player ratings
-  2. The highlights video itself (from ESPN, shrunk to fit Telegram if needed)
+  2. The highlights video itself, where a source has one (shrunk to fit Telegram if needed)
   3. The official YouTube highlights link, when there's no video
 
-Data: FotMob (report), ESPN (video clips, and a stats-only report if FotMob
+Data: FotMob (report), ESPN (fixtures, and a stats-only report if FotMob
 fails), YouTube channel RSS (highlights link). No API keys needed.
 Env vars: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (the owner, gets error alerts),
 BOT_API_URL + BOT_API_KEY (the Worker: users, their teams, what was sent).
@@ -36,6 +36,11 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
+try:  # video sources: not in the repo, written from the VIDEO_SOURCES secret (see README)
+    import sources
+except ImportError:
+    sources = None
+
 FOTMOB = "https://www.fotmob.com/api/data"
 ESPN = "https://site.api.espn.com/apis/site/v2/sports/soccer/all"
 UA = "football-report/2.0"
@@ -43,7 +48,7 @@ CONFIG_FILE = Path(os.getenv("CONFIG_FILE", "settings.json"))
 PREVIEW_DIR = Path(os.getenv("PREVIEW_DIR", "preview"))  # dry runs save the images here
 
 HIGHLIGHT_WAIT = timedelta(hours=30)  # stop looking for video/link after this
-VIDEO_WAIT = timedelta(hours=8)       # after kickoff: how long a video may still be on its way
+VIDEO_WAIT = timedelta(hours=8)       # after kickoff: how long a source may say a video is still to come
 SAME_MATCH = timedelta(minutes=30)    # FotMob and ESPN kickoff times may differ slightly
 TG_LIMIT = 3900                       # Telegram text limit is 4096 characters
 TG_VIDEO_LIMIT = 49 * 1024 * 1024     # bots may upload up to 50 MB
@@ -363,11 +368,6 @@ def from_espn(s, followed_ids):
         away={"name": aname, "score": ga, "followed": away["team"]["id"] in followed_ids},
         league=league, timeline=timeline, stats=stats,
     )
-
-
-def espn_videos(s, kickoff, all_clips):
-    """Video sources live in a private module, not in this repo."""
-    return []
 
 
 # --------------------------------------------------------------- report ----
@@ -825,7 +825,10 @@ def send_video(video, caption, chat, dry, files):
     with tempfile.TemporaryDirectory() as tmp:
         workdir = Path(tmp)
         src = workdir / "clip.mp4"
-        download(video["url"], src)
+        if video.get("fetch") and sources:
+            sources.fetch(video, src)
+        else:
+            download(video["url"], src)
         print(f"  downloaded {video['title']!r}: {src.stat().st_size / 1e6:.1f} MB")
         path = fit_for_telegram(src, video["duration"], workdir)
         if dry:
@@ -1295,8 +1298,15 @@ def build_match(c, recipients, cfg, state, force):
     st = state_entry(state, c)
     chats = {u["chat_id"]: st["chats"].setdefault(u["chat_id"], {}) for u in recipients}
     looking = force or datetime.now(timezone.utc) - m["kickoff"] <= HIGHLIGHT_WAIT
-    videos = espn_videos(summary, m["kickoff"], cfg["all_clips"]) if summary and looking else []
-    st["expect_video"] = False
+    videos, expect = ([], False)
+    if sources and looking:
+        try:
+            videos, expect = sources.videos(m, summary, cfg, force)
+        except Exception as e:  # a broken video source never blocks the report
+            print(f"  warning: video sources failed: {type(e).__name__}: {e}")
+    # a video may still come: a link isn't enough, so the Worker (and the check in main)
+    # keep going until each chat has a video or VIDEO_WAIT passes
+    st["expect_video"] = bool(expect)
     want_link = looking and not videos and any(not cs.get("link") for cs in chats.values())
     link = find_youtube(m, c["team_info"], cfg) if want_link else None
     return {"m": m, "st": st, "chats": chats, "videos": videos, "link": link, "label": label}
@@ -1533,6 +1543,10 @@ def main():
 def redact(msg):
     token = os.getenv("TELEGRAM_BOT_TOKEN")
     return msg.replace(token, "***") if token else msg
+
+
+if sources:
+    sources.setup(sys.modules[__name__])
 
 
 if __name__ == "__main__":

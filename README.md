@@ -99,6 +99,7 @@ Shared by everyone:
 
 1. **Telegram bot**: message @BotFather, send `/newbot`, copy the token. Send your bot a message, then open `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy the number after `"chat":{"id":`. That's your chat id.
 2. **GitHub secrets**: repo → Settings → Secrets and variables → Actions → add `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
+   Optional: `VIDEO_SOURCES`, a private `sources.py` module (base64) for in-chat highlight videos; it isn't in this repo, and without it the bot sends the YouTube link instead.
    Optional but recommended: `YOUTUBE_API_KEY`, for finding official highlights channels. In [Google Cloud Console](https://console.cloud.google.com/): create a project, enable **YouTube Data API v3** (APIs & Services → Library), then Credentials → Create credentials → API key, and restrict the key to that API. It's free and needs no card.
 3. **Cloudflare**: make a free account at [dash.cloudflare.com](https://dash.cloudflare.com/sign-up). No card is needed.
 4. **GitHub token** for the Worker: [github.com/settings/personal-access-tokens/new](https://github.com/settings/personal-access-tokens/new), repository access only this repo, permission **Actions: Read and write** (it only starts the workflow).
