@@ -48,8 +48,6 @@ TG_VIDEO_LIMIT = 49 * 1024 * 1024     # bots may upload up to 50 MB
 TARGET_VIDEO = 44 * 1024 * 1024       # what we aim for when shrinking
 
 # words that carry no identity when matching a team name to a video title
-STOP = {"real", "madrid", "fc", "cf", "cd", "ud", "rcd", "sd", "afc", "sc", "ac",
-        "club", "de", "deportivo", "the"}
 HL_WORDS = {"highlights", "resumen"}
 BAD_WORDS = {"femenino", "women", "womens", "castilla", "juvenil", "u19", "u21", "u23",
              "academy", "baloncesto", "basket", "basketball", "preview", "live"}
@@ -417,16 +415,11 @@ def norm(s):
     return re.sub(r"[^a-z0-9 ]", " ", s.lower())
 
 
-def name_tokens(name, aliases):
-    words = [name] + aliases.get(name, [])
-    return {t for w in words for t in norm(w).split() if t not in STOP and len(t) >= 3}
-
-
-def parse_highlights(xml_text, team_names, kickoff_utc, aliases):
-    """Return (title, url) of the newest highlights video for this match, or None."""
+def parse_highlights(xml_text, team_names, kickoff_utc, cfg):
+    """Return (title, url) of the newest highlights video for this match in a channel feed, or None."""
     ns = {"a": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015"}
     root = ET.fromstring(xml_text)
-    sides = [tok for tok in (name_tokens(n, aliases) for n in team_names) if tok]
+    sides = [side_words(n, cfg) for n in team_names]
     for entry in root.findall("a:entry", ns):  # feed is newest-first
         title = entry.findtext("a:title", "", ns)
         vid = entry.findtext("yt:videoId", "", ns)
@@ -434,7 +427,7 @@ def parse_highlights(xml_text, team_names, kickoff_utc, aliases):
         words = set(norm(title).split())
         if published < kickoff_utc:
             continue
-        if not (words & HL_WORDS) or (words & BAD_WORDS):
+        if not (words & SEARCH_HL_WORDS) or (words & BAD_WORDS):
             continue
         if not all(words & tok for tok in sides):
             continue
@@ -442,26 +435,158 @@ def parse_highlights(xml_text, team_names, kickoff_utc, aliases):
     return None
 
 
+# Official channels: from settings.json, then the ones saved in the Worker, then
+# looked up once with the YouTube Data API (if YOUTUBE_API_KEY is set) or learned
+# from a search hit. Each channel is then read through its free RSS feed.
+YT_API = "https://www.googleapis.com/youtube/v3"
+YT_KEY = os.getenv("YOUTUBE_API_KEY", "").strip()
+CHANNEL_RETRY = timedelta(days=30)  # look again this long after finding no channel
+MIN_SUBSCRIBERS = 10_000            # an official club or league channel, not a fan's
+MAX_LOOKUPS = 6                     # API channel searches per run (100 quota units each)
+MAX_LENGTH = 1200                   # seconds: highlights, not a full match or a show
+_channels = {}                      # "team:<id>" / "league:<id>" -> {"ids": [...], "t": ms}
+_new_channels = {}                  # found this run, saved to the Worker at the end
+_lookups = {"left": MAX_LOOKUPS}
+
+
+def yt_api(path, **params):
+    # the key goes in a header, so it never shows up in a URL or an error message
+    return json.loads(http(f"{YT_API}/{path}", params=params, headers={"X-goog-api-key": YT_KEY}))
+
+
+def load_channels():
+    try:
+        _channels.update(api("/api/channels")["channels"])
+    except Exception as e:  # an older Worker without /api/channels: just look them up again
+        print(f"warning: couldn't load saved YouTube channels: {e}")
+
+
+def save_channels():
+    if not _new_channels or not BOT_API:
+        return
+    try:
+        api("/api/channels", {"channels": _new_channels})
+        _new_channels.clear()
+    except Exception as e:
+        print(f"warning: couldn't save YouTube channels: {e}")
+
+
+def remember_channel(key, ids):
+    _channels[key] = {"ids": ids, "t": int(datetime.now(timezone.utc).timestamp() * 1000)}
+    _new_channels[key] = ids
+
+
+def lookup_channel(query, accept):
+    """The official channel for a club or league: a channel search (100 units), then
+    the most-subscribed result whose name is the club's or league's own (1 unit)."""
+    found = yt_api("search", part="snippet", type="channel", q=query, maxResults=10)
+    cands = [((it.get("id") or {}).get("channelId") or it["snippet"].get("channelId"), it["snippet"].get("title", ""))
+             for it in found.get("items", []) if it.get("snippet")]
+    cands = [(cid, title) for cid, title in cands if cid and accept(title)]
+    if not cands:
+        return []
+    stats = yt_api("channels", part="statistics", id=",".join(cid for cid, _ in cands))
+    subs = {it["id"]: int((it.get("statistics") or {}).get("subscriberCount") or 0) for it in stats.get("items", [])}
+    best = max(cands, key=lambda c: subs.get(c[0], 0))[0]
+    return [best] if subs.get(best, 0) >= MIN_SUBSCRIBERS else []
+
+
+def official_channels(key, query, accept):
+    entry = _channels.get(key)
+    now_ms = datetime.now(timezone.utc).timestamp() * 1000
+    if entry and (entry["ids"] or now_ms - entry["t"] < CHANNEL_RETRY.total_seconds() * 1000):
+        return entry["ids"]
+    if not YT_KEY or _lookups["left"] <= 0:
+        return []
+    _lookups["left"] -= 1
+    try:
+        ids = lookup_channel(query, accept)
+    except Exception as e:  # e.g. quota used up: try again on a later run
+        print(f"  warning: YouTube channel lookup for {query} failed: {e}")
+        _lookups["left"] = 0
+        return []
+    print(f"  YouTube channel for {query}: {ids[0] if ids else 'none found'}")
+    remember_channel(key, ids)
+    return ids
+
+
+def iso_seconds(text):
+    """'PT2M17S' -> 137."""
+    hit = re.fullmatch(r"P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", text or "")
+    if not hit:
+        return None
+    d, h, mi, sec = (int(x or 0) for x in hit.groups())
+    return ((d * 24 + h) * 60 + mi) * 60 + sec
+
+
+def short_enough(url):
+    """With an API key, check the video's length (1 unit); without one, trust the title."""
+    if not YT_KEY:
+        return True
+    try:
+        items = yt_api("videos", part="contentDetails", id=url.rsplit("=", 1)[-1]).get("items", [])
+    except Exception as e:
+        print(f"  warning: YouTube video check failed: {e}")
+        return True
+    length = items and iso_seconds(items[0]["contentDetails"].get("duration"))
+    return bool(items) and (length is None or length <= MAX_LENGTH)
+
+
+def match_clubs(m, teams):
+    """(name, 'team:<id>') for both sides, the followed club first."""
+    ids = {}
+    if m.get("raw"):
+        for t in m["raw"]["header"]["teams"][:2]:
+            ids[t["name"]] = t["id"]
+    followed = {t["fotmob"] for t in teams if t.get("fotmob") is not None}
+    clubs = [(side["name"], ids.get(side["name"])) for side in (m["home"], m["away"])]
+    if not any(i is not None for _, i in clubs):  # ESPN report: only the followed names are known
+        by_name = {norm(t["name"]).strip(): t.get("fotmob") for t in teams if t.get("name")}
+        clubs = [(n, by_name.get(norm(n).strip())) for n, _ in clubs]
+    clubs.sort(key=lambda c: c[1] not in followed)
+    return [(n, f"team:{i}" if i is not None else None) for n, i in clubs]
+
+
 def find_youtube(m, teams, cfg):
-    channels = [ch for t in teams for ch in t.get("youtube", [])]
-    channels += [ch for t in teams for ch in cfg.get("team_channels", {}).get(str(t.get("fotmob")), [])]
-    if m.get("fotmob_league") is not None:
-        channels += cfg.get("league_channels", {}).get(str(m["fotmob_league"]), [])
-    names = [m["home"]["name"], m["away"]["name"]]
-    for ch in dict.fromkeys(channels):
+    clubs = match_clubs(m, teams)
+    league_key = f"league:{m['fotmob_league']}" if m.get("fotmob_league") is not None else None
+
+    def channels():  # lazily, so a channel is only looked up if the ones before it had nothing
+        yield from (ch for t in teams for ch in t.get("youtube", []))
+        yield from (ch for t in teams for ch in cfg.get("team_channels", {}).get(str(t.get("fotmob")), []))
+        for name, key in clubs:
+            if key:
+                yield from official_channels(key, name, lambda title, n=name: club_channel(title, n, cfg))
+        if league_key:
+            yield from cfg.get("league_channels", {}).get(str(m["fotmob_league"]), [])
+            if m.get("league"):
+                yield from official_channels(league_key, m["league"], lambda title: official_channel(title, m["league"]))
+
+    names, seen = [m["home"]["name"], m["away"]["name"]], set()
+    for ch in channels():
+        if ch in seen:
+            continue
+        seen.add(ch)
         try:
             xml = http("https://www.youtube.com/feeds/videos.xml", params={"channel_id": ch}).decode("utf-8")
-            found = parse_highlights(xml, names, m["kickoff"], cfg.get("aliases", {}))
+            found = parse_highlights(xml, names, m["kickoff"], cfg)
         except Exception as e:  # a broken feed should never block the report
             print(f"  warning: YouTube feed {ch} failed: {e}")
             continue
-        if found:
+        if found and short_enough(found[1]):
             return found
-    try:  # no channel has it: search YouTube for the clubs' own uploads
-        return search_youtube(m, teams, cfg)
+    try:  # no known channel has it: search YouTube for the clubs' or league's own upload
+        hit = search_youtube(m, teams, cfg, clubs=clubs, league_key=league_key)
     except Exception as e:
         print(f"  warning: YouTube search failed: {e}")
         return None
+    if not hit:
+        return None
+    title, url, owner_id, key = hit
+    if key and owner_id and not (_channels.get(key) or {}).get("ids"):
+        remember_channel(key, [owner_id])  # next time, read this channel's feed directly
+        print(f"  learned YouTube channel for {key}: {owner_id}")
+    return title, url
 
 
 YT_SEARCH = "https://www.youtube.com/results"
@@ -541,7 +666,7 @@ def search_page(query):
     return page
 
 
-def search_youtube(m, teams, cfg, page=None, now=None):
+def search_youtube(m, teams, cfg, page=None, now=None, clubs=None, league_key=None):
     """Highlights uploaded by either club's own verified channel, the followed club first.
     YouTube search has no API key here, so only uploads that pass every check count."""
     names = [m["home"]["name"], m["away"]["name"]]
@@ -549,12 +674,15 @@ def search_youtube(m, teams, cfg, page=None, now=None):
         page = search_page(f"{names[0]} {names[1]} highlights")
     since = ((now or datetime.now(timezone.utc)) - m["kickoff"]).total_seconds() + 3600  # 'ago' is rounded
     sides = [side_words(n, cfg) for n in names]
-    followed = {norm(t["name"]).strip() for t in teams if t.get("name")}
-    clubs = sorted(names, key=lambda n: norm(n).strip() not in followed)  # followed club first
+    if clubs is None:
+        followed = {norm(t["name"]).strip() for t in teams if t.get("name")}
+        clubs = [(n, None) for n in sorted(names, key=lambda n: norm(n).strip() not in followed)]
     hits = {}
     for v in video_renderers(yt_initial_data(page)):
         title = "".join(r.get("text", "") for r in v.get("title", {}).get("runs", []))
-        owner = (v.get("ownerText", {}).get("runs") or [{}])[0].get("text", "")
+        run = (v.get("ownerText", {}).get("runs") or [{}])[0]
+        owner = run.get("text", "")
+        owner_id = (run.get("navigationEndpoint", {}).get("browseEndpoint") or {}).get("browseId", "")
         verified = any("VERIFIED" in (b.get("metadataBadgeRenderer", {}).get("style") or "")
                        for b in v.get("ownerBadges", []))
         age = age_seconds(v.get("publishedTimeText", {}).get("simpleText"))
@@ -566,12 +694,14 @@ def search_youtube(m, teams, cfg, page=None, now=None):
             continue
         if not words & SEARCH_HL_WORDS:  # press conferences, reactions... name both teams too
             continue
-        found = (title, f"https://www.youtube.com/watch?v={v['videoId']}")
-        for rank, club in enumerate(clubs):
+        url = f"https://www.youtube.com/watch?v={v['videoId']}"
+        if not re.fullmatch(r"UC[\w-]{22}", owner_id):
+            owner_id = ""
+        for rank, (club, key) in enumerate(clubs):
             if club_channel(owner, club, cfg):
-                hits.setdefault(rank, found)
+                hits.setdefault(rank, (title, url, owner_id, key))
         if official_channel(owner, m.get("league") or ""):
-            hits.setdefault(len(clubs), found)
+            hits.setdefault(len(clubs), (title, url, owner_id, league_key))
     return hits[min(hits)] if hits else None
 
 
@@ -1095,6 +1225,7 @@ def main():
         if not users:
             raise RuntimeError(f"chat {only} isn't an approved user")
     state = {} if testing else load_state()
+    load_channels()
 
     def persist():
         if not testing and not args.dry_run:
@@ -1150,6 +1281,7 @@ def main():
         persist()
         if not args.dry_run:
             save_messages()
+            save_channels()
     if errors:
         raise RuntimeError(" | ".join(errors))
 

@@ -33,9 +33,21 @@ The Worker checks every hour. It starts the workflow only when someone is in the
 |---|---|---|
 | FotMob | The report, fixtures, tables | If it fails, the report comes from ESPN instead (no ratings or xG that day) |
 | ESPN | Video clips | Only where ESPN has the rights: LaLiga yes, Champions League and Premier League no |
-| YouTube | Highlights link | Channels in `settings.json` first, then a YouTube search that only accepts videos posted after kickoff by a verified channel named after one of the two clubs or the league |
+| YouTube | Highlights link | The official channels of the two clubs and the league, read through their free RSS feeds. See [Highlights links](#highlights-links) |
 
 If a data source fails, a ⚠️ message with the error is sent to you.
+
+## Highlights links
+
+For each match the bot reads the YouTube feed of the followed club's official channel, then the opponent's, then the league's (Premier League, LALIGA EA SPORTS, Serie A...). A video counts only if it was posted after kickoff and its title names both teams and says highlights (or resumen, resumo, sintesi, zusammenfassung).
+
+The official channels are found automatically and saved in the Worker, so each club or league is looked up only once:
+
+1. Channels in `settings.json`, if you've listed any.
+2. With a `YOUTUBE_API_KEY` secret: the [YouTube Data API](https://developers.google.com/youtube/v3) searches for the club's channel and keeps the most-subscribed one whose name is the club's own. That costs about 100 of the 10,000 free daily quota units per new club, and 1 unit to check that a video is under 20 minutes. Reading the feeds afterwards is free.
+3. Without a key, or if the quota runs out: the bot searches youtube.com for the match and accepts only a verified channel named after one of the clubs or the league. The channel of the video it finds is saved for next time.
+
+A club with no official channel found is looked up again after 30 days.
 
 ## Commands
 
@@ -70,7 +82,7 @@ Change a number, then run `npx wrangler deploy` in `worker/`.
 Shared by everyone:
 
 - `all_clips`: `false` sends just the highlights video. `true` also sends ESPN's individual goal/red-card clips.
-- `team_channels`: YouTube channels for a team's highlights link, keyed by FotMob team id (the number in `fotmob.com/teams/8633/...`; 8633 is Real Madrid). To find a channel id: channel page → View source → search `channelId`. Optional: without one, the bot searches YouTube for the club's or league's own upload.
+- `team_channels`: extra YouTube channels for a team's highlights link, keyed by FotMob team id (the number in `fotmob.com/teams/8633/...`; 8633 is Real Madrid). Optional: official channels are found automatically. To find a channel id: channel page → View source → search `channelId`.
 - `league_channels`: YouTube channels checked for every match in a league, keyed by FotMob league id (`fotmob.com/leagues/87/...`; 87 is LaLiga).
 - `aliases`: a YouTube video only counts if its title names both teams. If a channel writes a team differently, add it, e.g. `"Tottenham": ["Spurs"]`.
 - `short_names`: shorter names for the reports, e.g. `"Athletic Club": "Athletic"`.
@@ -79,6 +91,7 @@ Shared by everyone:
 
 1. **Telegram bot**: message @BotFather, send `/newbot`, copy the token. Send your bot a message, then open `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy the number after `"chat":{"id":`. That's your chat id.
 2. **GitHub secrets**: repo → Settings → Secrets and variables → Actions → add `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
+   Optional but recommended: `YOUTUBE_API_KEY`, for finding official highlights channels. In [Google Cloud Console](https://console.cloud.google.com/): create a project, enable **YouTube Data API v3** (APIs & Services → Library), then Credentials → Create credentials → API key, and restrict the key to that API. It's free and needs no card.
 3. **Cloudflare**: make a free account at [dash.cloudflare.com](https://dash.cloudflare.com/sign-up). No card is needed.
 4. **GitHub token** for the Worker: [github.com/settings/personal-access-tokens/new](https://github.com/settings/personal-access-tokens/new), repository access only this repo, permission **Actions: Read and write** (it only starts the workflow).
 5. With [Node.js](https://nodejs.org) and the GitHub CLI (`gh auth login`) installed, run the setup script and follow its prompts. It asks for the bot token, chat id and GitHub token, deploys the Worker and links it to GitHub:
@@ -95,7 +108,7 @@ When the GitHub token expires, `/report` replies with a "GitHub … 401" error: 
 ## Limits
 
 - No video for competitions ESPN doesn't cover; you get the YouTube link then. If neither club nor the league has uploaded highlights within 30 hours, nothing is sent.
-- New clubs are found with a YouTube search; channels in `settings.json` keep working either way.
+- Without `YOUTUBE_API_KEY`, new clubs are found with a YouTube search. Channels already saved keep working either way.
 - Videos over 50 MB are re-encoded on the GitHub server, which adds about a minute to that run.
 - A match not finished 5 hours after your window ends is skipped (use `/report` later).
 - Free plans: Cloudflare allows 100,000 requests and 5 million database reads a day. GitHub gives 2,000 Actions minutes a month per account, shared by your private repos; a match morning takes a few runs of 1–3 minutes. Logs: `npx wrangler tail` in `worker/`.

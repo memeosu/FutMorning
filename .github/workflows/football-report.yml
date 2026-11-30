@@ -50,6 +50,7 @@ jobs:
           DATE: ${{ inputs.date }}
           BOT_API_URL: ${{ vars.BOT_API_URL }}
           BOT_API_KEY: ${{ secrets.BOT_API_KEY }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}   # optional: finds each club's official channel
           MATCH: ${{ inputs.match }}
           CHAT: ${{ inputs.chat }}
           DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}

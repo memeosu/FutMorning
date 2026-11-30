@@ -25,6 +25,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS messages (chat_id TEXT NOT NULL, message_id INTEGER NOT NULL, t INTEGER NOT NULL, PRIMARY KEY (chat_id, message_id))`,
   // per match: what each chat was sent and reusable Telegram file ids (written by bot.py)
   `CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL, t INTEGER NOT NULL)`,
+  // official YouTube channels found by bot.py, per club ("team:<fotmob id>") and league ("league:<fotmob id>")
+  `CREATE TABLE IF NOT EXISTS channels (key TEXT PRIMARY KEY, ids TEXT NOT NULL, t INTEGER NOT NULL)`,
 ];
 
 let schemaReady = false;
@@ -101,6 +103,20 @@ export default {
         if (rows.length) {
           await env.DB.batch(rows.map(([key, v]) => env.DB.prepare("INSERT OR REPLACE INTO state (key, value, t) VALUES (?, ?, ?)")
             .bind(key, JSON.stringify(v), Date.parse(v.kickoff) || Date.now())));
+        }
+        return Response.json({ ok: true, stored: rows.length });
+      }
+      if (url.pathname === "/api/channels" && request.method === "GET") {
+        const { results } = await env.DB.prepare("SELECT key, ids, t FROM channels").all();
+        return Response.json({ channels: Object.fromEntries(results.map((r) => [r.key, { ids: JSON.parse(r.ids), t: r.t }])) });
+      }
+      if (url.pathname === "/api/channels" && request.method === "POST") {
+        const { channels = {} } = await request.json();
+        const rows = Object.entries(channels).filter(([key, ids]) => /^(team|league):\d+$/.test(key) &&
+          Array.isArray(ids) && ids.length <= 5 && ids.every((id) => /^UC[\w-]{22}$/.test(id)));
+        if (rows.length) {
+          await env.DB.batch(rows.map(([key, ids]) => env.DB.prepare("INSERT OR REPLACE INTO channels (key, ids, t) VALUES (?, ?, ?)")
+            .bind(key, JSON.stringify(ids), Date.now())));
         }
         return Response.json({ ok: true, stored: rows.length });
       }
