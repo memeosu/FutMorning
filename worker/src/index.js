@@ -425,6 +425,9 @@ async function handleUpdate(update, env) {
         note = await settingsAction(env, user, q.data.split(":").slice(1), q.message.message_id);
       } else if (action === "clr" && active) {
         note = await clearAction(env, user, arg, q.message.message_id);
+      } else if (action === "pick" && active) {
+        await tg(env, "deleteMessages", { chat_id: chat, message_ids: [q.message.message_id] }).catch(() => {});
+        await pickAction(env, user, q.data.split(":").slice(1));
       } else if (action === "go" && active) {
         const go = { next: () => cmdNext(env, user, ""), table: () => cmdTable(env, user, ""), report: () => cmdReport(env, user, "") }[arg];
         if (go) await go();
@@ -652,7 +655,8 @@ async function targetTeams(env, user, arg) {
   return { mine, teams: [{ name: found.name, fotmob: Number(found.id) }] };
 }
 
-async function cmdNext(env, user, arg) {
+async function cmdNext(env, user, arg, all = false) {
+  if (!arg && !all && (await askTeam(env, user, "next", "📅 Next match for which team?"))) return;
   if (!arg) {
     const pic = (await freshImages(env, `next:${user.chat_id}`))[0];
     if (pic) return sendPicture(env, user.chat_id, pic, "📅 <b>Coming up</b> · /next Arsenal for one team");
@@ -678,7 +682,8 @@ async function cmdNext(env, user, arg) {
   await send(env, user.chat_id, lines.join("\n\n"));
 }
 
-async function cmdLast(env, user, arg) {
+async function cmdLast(env, user, arg, all = false) {
+  if (!arg && !all && (await askTeam(env, user, "last", "🔙 Last result for which team?"))) return;
   const { mine, teams } = await targetTeams(env, user, arg);
   for (const t of teams) {
     const fx = lastFixture(await fotmobTeam(t.fotmob));
@@ -703,17 +708,70 @@ async function cmdLast(env, user, arg) {
   }
 }
 
-async function cmdReport(env, user, arg) {
+const REPORT_RECENT = 7 * 86400e3; // /report offers the matches of the last week
+
+async function cmdReport(env, user, arg, all = false) {
   const { teams } = await targetTeams(env, user, arg);
-  // the most recent finished match of any of the teams, not just the first one followed
   const last = await Promise.all(teams.map((t) => fotmobTeam(t.fotmob).then(lastFixture).catch(() => null)));
-  const fx = last.filter(Boolean).sort((a, b) => Date.parse(b.status.utcTime) - Date.parse(a.status.utcTime))[0];
-  if (!fx) return send(env, user.chat_id, "No recent match to report.");
-  const r = await startReport(env, user, fx.id);
+  const seen = new Set();
+  const matches = last.filter((fx) => fx && !seen.has(fx.id) && seen.add(fx.id))
+    .sort((a, b) => Date.parse(b.status.utcTime) - Date.parse(a.status.utcTime));
+  if (!matches.length) return send(env, user.chat_id, "No recent match to report.");
+  const recent = matches.filter((fx) => Date.now() - Date.parse(fx.status.utcTime) < REPORT_RECENT);
+  if (all && recent.length > 1) return reportMany(env, user, recent);
+  if (recent.length > 1) { // several teams played this week: let them pick
+    const rows = recent.map((fx) => [{ text: `${matchLabel(fx)} · ${fmtDay(new Date(fx.status.utcTime), user.tz)}`.slice(0, 60), callback_data: `pick:report:${fx.id}` }]);
+    rows.push([{ text: `📦 All ${recent.length}`, callback_data: "pick:report:all" }]);
+    return send(env, user.chat_id, "🎬 Full card + highlights for which match?", { reply_markup: { inline_keyboard: rows } });
+  }
+  return reportOne(env, user, (recent[0] || matches[0]));
+}
+
+async function reportOne(env, user, fx) {
+  const r = await startReport(env, user, String(fx.id));
   await send(env, user.chat_id, r.ok ? `⏳ ${esc(r.note)}: ${esc(fx.home.name)} v ${esc(fx.away.name)}.` : esc(r.note));
 }
 
-async function cmdTable(env, user, arg) {
+async function reportMany(env, user, list) {
+  const lines = [];
+  for (const fx of list) {
+    const r = await startReport(env, user, String(fx.id));
+    lines.push(r.ok ? `⏳ ${esc(fx.home.name)} v ${esc(fx.away.name)}` : `⚠️ ${esc(fx.home.name)} v ${esc(fx.away.name)}: ${esc(r.note)}`);
+    if (!r.ok) break; // out of today's requests
+  }
+  await send(env, user.chat_id, `Sending the cards + highlights (about 2 min each):\n${lines.join("\n")}`);
+}
+
+const matchLabel = (fx) => `${shortName(fx.home.name)} ${fx.home.score}–${fx.away.score} ${shortName(fx.away.name)}`;
+const fmtDay = (d, tz) => new Intl.DateTimeFormat("en-GB", { timeZone: tz, weekday: "short", day: "numeric", month: "short" }).format(d);
+
+// With more than one team followed and none named, ask which (or all) with buttons.
+async function askTeam(env, user, cmd, question) {
+  const mine = await getFollows(env, user.chat_id);
+  if (mine.length < 2) return false;
+  const buttons = mine.map((t) => ({ text: t.name, callback_data: `pick:${cmd}:${t.fotmob}` }));
+  const rows = chunk(buttons, 2);
+  rows.push([{ text: "📋 All teams", callback_data: `pick:${cmd}:all` }]);
+  await send(env, user.chat_id, question, { reply_markup: { inline_keyboard: rows } });
+  return true;
+}
+
+async function pickAction(env, user, [cmd, value]) {
+  const run = { next: cmdNext, last: cmdLast, table: cmdTable }[cmd];
+  if (cmd === "report") {
+    if (value === "all") return cmdReport(env, user, "", true);
+    const d = await fetchJson(`${FOTMOB}/matchDetails?matchId=${encodeURIComponent(value)}`).catch(() => null);
+    const t = d?.header?.teams || [];
+    return reportOne(env, user, { id: value, home: { name: t[0]?.name || "?" }, away: { name: t[1]?.name || "?" } });
+  }
+  if (!run) return;
+  if (value === "all") return run(env, user, "", true);
+  const team = (await getFollows(env, user.chat_id)).find((t) => String(t.fotmob) === value);
+  if (team) return run(env, user, team.name, true);
+}
+
+async function cmdTable(env, user, arg, all = false) {
+  if (!arg && !all && (await askTeam(env, user, "table", "🏆 Table for which team?"))) return;
   if (!arg && (await freshImages(env, `table:${user.chat_id}:%`)).length) return showTable(env, user, 0);
   const { teams } = await targetTeams(env, user, arg);
   const seen = new Set();
@@ -1099,4 +1157,4 @@ function until(d) {
 }
 
 // exported for the local test
-export const _test = { clearOld, maybeStartRun, maybeRefreshImages, espnTeamId, searchTeam, fillEspnIds, cmdReport, matchKey, findTimezone, shortName, startOfDay, SCHEMA };
+export const _test = { cmdNext, cmdLast, cmdTable, cmdReport, pickAction, clearOld, maybeStartRun, maybeRefreshImages, espnTeamId, searchTeam, fillEspnIds, cmdReport, matchKey, findTimezone, shortName, startOfDay, SCHEMA };

@@ -71,7 +71,7 @@ A club with no official channel found is looked up again after 30 days.
 | `/report` | Full card + highlights of your latest match now, whichever of your teams played it and whatever time it kicked off (`/report Arsenal` for one team) |
 | `/users` | Only for you: everyone using the bot, with a button to remove each one |
 
-Add a team name to ask about any team: `/table Arsenal`, `/next Barcelona`.
+Following more than one team? `/next`, `/last`, `/table` and `/report` first ask which team with buttons, plus **All**; `/report` lists each match of the last week with its score. Add a team name to skip the question or to ask about any team: `/table Arsenal`, `/next Barcelona`.
 
 ## Friends
 
