@@ -61,7 +61,7 @@ function help(u) {
     "/unfollow <i>team</i>: stop following",
     "/timezone <i>city</i>: e.g. <code>/timezone London</code>",
     "/window <i>from-to</i>: which kickoffs you get, e.g. <code>/window 01:00-08:00</code>",
-    "/report: the full card + highlights of your last match now",
+    "/report: the full card + highlights of your latest match now (add a team name for another)",
     "",
     `Every morning, matches that kicked off ${u.window_start}–${u.window_end} (${esc(u.tz)}) arrive by ${u.window_end}.`,
     "Add a team name to /next, /last or /table to ask about any team, e.g. <code>/table Arsenal</code>.",
@@ -471,7 +471,9 @@ async function cmdLast(env, user, arg) {
 
 async function cmdReport(env, user, arg) {
   const { teams } = await targetTeams(env, user, arg);
-  const fx = lastFixture(await fotmobTeam(teams[0].fotmob));
+  // the most recent finished match of any of the teams, not just the first one followed
+  const last = await Promise.all(teams.map((t) => fotmobTeam(t.fotmob).then(lastFixture).catch(() => null)));
+  const fx = last.filter(Boolean).sort((a, b) => Date.parse(b.status.utcTime) - Date.parse(a.status.utcTime))[0];
   if (!fx) return send(env, user.chat_id, "No recent match to report.");
   const r = await startReport(env, user, fx.id);
   await send(env, user.chat_id, r.ok ? `⏳ ${esc(r.note)}: ${esc(fx.home.name)} v ${esc(fx.away.name)}.` : esc(r.note));
@@ -845,4 +847,4 @@ function until(d) {
 }
 
 // exported for the local test
-export const _test = { clearOld, maybeStartRun, espnTeamId, searchTeam, fillEspnIds, matchKey, findTimezone, shortName, startOfDay, SCHEMA };
+export const _test = { clearOld, maybeStartRun, espnTeamId, searchTeam, fillEspnIds, cmdReport, matchKey, findTimezone, shortName, startOfDay, SCHEMA };

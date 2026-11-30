@@ -60,7 +60,7 @@ A club with no official channel found is looked up again after 30 days.
 | `/timezone London` | Your time zone (default Singapore) |
 | `/window 01:00-08:00` | Which kickoffs you get each morning; they arrive by the end time |
 | `/teams` | Your teams and settings |
-| `/report` | Full card + highlights of your last match now, whatever time it kicked off |
+| `/report` | Full card + highlights of your latest match now, whichever of your teams played it and whatever time it kicked off (`/report Arsenal` for one team) |
 | `/users` | Only for you: everyone using the bot, with a button to remove each one |
 
 Add a team name to ask about any team: `/table Arsenal`, `/next Barcelona`.
