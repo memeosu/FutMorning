@@ -15,7 +15,8 @@ Each person follows their own teams, and every morning gets the matches that **k
 0. **Overnight digest**, when two or more of your matches finished: one picture of every result, grouped by league in your team order, with WIN/DRAW/LOSS, kickoff time and player of the match. The full cards below follow the same order.
 1. **Match card image**: league-coloured stripe, logos in a glow of each club's colour, score, scorers/red cards/VAR, team stats with comparison bars in the clubs' colours (xG, big chances, shots, passes...), player of the match, next match
 2. **Lineups image**: both teams on a pitch in formation with photos, colour-coded FotMob ratings, goal/assist/card/sub icons, and the substitutes
-4. **YouTube highlights link** instead, when ESPN has no video for that match. It works for any team you follow: the link comes from the club's own channel, or the league's (Premier League, Serie A...)
+3. **Highlights video** played right in Telegram, where one is available, shrunk under Telegram's 50 MB limit when needed
+4. **YouTube highlights link** when there's no video for that match. It works for any team you follow: the link comes from the club's own channel, or the league's (Premier League, Serie A...)
 
 Commands like `/next`, `/last` and `/table` answer at any time; `/next` and `/table` answer with pictures (below), and `/settings` changes your teams and window with buttons. Everything is free and runs in the cloud, so your PC can be off. Each person's chat is cleared each morning before the new reports.
 
@@ -31,15 +32,14 @@ The Worker checks every hour. It starts the workflow only when someone is in the
 
 | Data | Gives | Notes |
 |---|---|---|
-| FotMob | The report, fixtures, tables | If it fails, the report comes from ESPN instead (no ratings or xG that day) |
-| ESPN | Video clips | Only where ESPN has the rights: LaLiga yes, Champions League and Premier League no |
+| FotMob | The report, fixtures, tables | If it fails, the report comes from a backup source instead (no ratings or xG that day) |
 | YouTube | Highlights link | The official channels of the two clubs and the league, read through their free RSS feeds. See [Highlights links](#highlights-links) |
 
 If a data source fails, a ⚠️ message with the error is sent to you.
 
 ## Pictures for /next and /table
 
-`/next` shows your next 7 days as a picture, by day in your time, with each match marked **Morning report** or **Not in your morning window**. `/table` shows each of your leagues as a picture, your clubs highlighted and the Champions League/relegation places coloured; with more than one league, buttons under it switch between them in the same message.
+`/next` shows your next 7 days as a picture, by day in your time, with each match marked **Morning report** or **Not in your morning window**. `/table` shows each of your leagues as a picture, your clubs highlighted and the European and relegation places coloured; with more than one league, buttons under it switch between them in the same message.
 
 The Worker can't draw them (Cloudflare's free plan allows about 10 ms of work per request), so the GitHub run draws them after each report run and stores them in the Worker, which sends them instantly. When someone's pictures are missing or a day old, the Worker starts a short drawing run (about a minute, at most every 3 hours). After you follow or drop a team or change your window or time zone, `/next` and `/table` answer in text until the next drawing run. `/next Arsenal` and `/table Arsenal` always answer in text.
 
@@ -62,7 +62,7 @@ A club with no official channel found is looked up again after 30 days.
 | `/next` | Your next 7 days as a picture (text for `/next Arsenal`), and whether each match is in your morning window |
 | `/last` | Last result with scorers and red cards, plus a **📊 Full card + highlights** button |
 | `/table` | Your league tables as pictures with buttons to switch league (text with your team marked ▶ for `/table Arsenal`) |
-| `/follow Liverpool` / `/unfollow Liverpool` | Your teams (FotMob and ESPN ids are found for you) |
+| `/follow Liverpool` / `/unfollow Liverpool` | Your teams (found for you by name) |
 | `/timezone London` | Your time zone (default Singapore) |
 | `/window 01:00-08:00` | Which kickoffs you get each morning; they arrive by the end time |
 | `/settings` | Your teams with ⬆️ (reorder: the first leads your digest and tables) and ✖️ (asks before dropping), morning window presets, and shortcuts to `/next`, `/table` and `/report` |
@@ -89,7 +89,7 @@ Change a number, then run `npx wrangler deploy` in `worker/`.
 
 Shared by everyone:
 
-- `all_clips`: `false` sends just the highlights video. `true` also sends ESPN's individual goal/red-card clips.
+- `all_clips`: `false` sends just the highlights video. `true` also sends individual goal/red-card clips where available.
 - `team_channels`: extra YouTube channels for a team's highlights link, keyed by FotMob team id (the number in `fotmob.com/teams/8633/...`; 8633 is Real Madrid). Optional: official channels are found automatically. To find a channel id: channel page → View source → search `channelId`.
 - `league_channels`: YouTube channels checked for every match in a league, keyed by FotMob league id (`fotmob.com/leagues/87/...`; 87 is LaLiga).
 - `aliases`: a YouTube video only counts if its title names both teams. If a channel writes a team differently, add it, e.g. `"Tottenham": ["Spurs"]`.
@@ -115,7 +115,7 @@ When the GitHub token expires, `/report` replies with a "GitHub … 401" error: 
 
 ## Limits
 
-- No video for competitions ESPN doesn't cover; you get the YouTube link then. If neither club nor the league has uploaded highlights within 30 hours, nothing is sent.
+- No video for some competitions; you get the YouTube link then. If neither club nor the league has uploaded highlights within 30 hours, nothing is sent.
 - Without `YOUTUBE_API_KEY`, new clubs are found with a YouTube search. Channels already saved keep working either way.
 - Videos over 50 MB are re-encoded on the GitHub server, which adds about a minute to that run.
 - A match not finished 5 hours after your window ends is skipped (use `/report` later).
