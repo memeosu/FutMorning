@@ -43,6 +43,7 @@ CONFIG_FILE = Path(os.getenv("CONFIG_FILE", "settings.json"))
 PREVIEW_DIR = Path(os.getenv("PREVIEW_DIR", "preview"))  # dry runs save the images here
 
 HIGHLIGHT_WAIT = timedelta(hours=30)  # stop looking for video/link after this
+VIDEO_WAIT = timedelta(hours=8)       # after kickoff: how long a video may still be on its way
 SAME_MATCH = timedelta(minutes=30)    # FotMob and ESPN kickoff times may differ slightly
 TG_LIMIT = 3900                       # Telegram text limit is 4096 characters
 TG_VIDEO_LIMIT = 49 * 1024 * 1024     # bots may upload up to 50 MB
@@ -1295,6 +1296,7 @@ def build_match(c, recipients, cfg, state, force):
     chats = {u["chat_id"]: st["chats"].setdefault(u["chat_id"], {}) for u in recipients}
     looking = force or datetime.now(timezone.utc) - m["kickoff"] <= HIGHLIGHT_WAIT
     videos = espn_videos(summary, m["kickoff"], cfg["all_clips"]) if summary and looking else []
+    st["expect_video"] = False
     want_link = looking and not videos and any(not cs.get("link") for cs in chats.values())
     link = find_youtube(m, c["team_info"], cfg) if want_link else None
     return {"m": m, "st": st, "chats": chats, "videos": videos, "link": link, "label": label}
@@ -1484,9 +1486,10 @@ def main():
                 continue
             if not (args.match or testing):
                 st = state.get(c["key"]) or {}
+                still_waiting = st.get("expect_video") and now - c["kickoff"] <= VIDEO_WAIT
                 if all(((st.get("chats") or {}).get(u["chat_id"]) or {}).get("report") and
                        (((st.get("chats") or {}).get(u["chat_id"]) or {}).get("videos") or
-                        ((st.get("chats") or {}).get(u["chat_id"]) or {}).get("link"))
+                        (((st.get("chats") or {}).get(u["chat_id"]) or {}).get("link") and not still_waiting))
                        for u in recipients):
                     continue  # everyone already has the report and the video/link
             try:

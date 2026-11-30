@@ -339,6 +339,8 @@ async function clearOld(env, now = Date.now()) {
 // period (an hour before their window ends, until 5 hours after) and one of
 // their teams has a match in that window that they haven't fully had yet
 // (report, plus the video or YouTube link). Most hours nothing is started.
+const VIDEO_WAIT = 8 * 3600e3; // as in bot.py: how long after kickoff a video may still be on its way
+
 async function maybeStartRun(env, now = Date.now(), dispatch = true) {
   const { results: users } = await env.DB.prepare("SELECT * FROM users WHERE status = 'active'").all();
   const { results: follows } = await env.DB.prepare("SELECT chat_id, fotmob FROM follows").all();
@@ -357,8 +359,11 @@ async function maybeStartRun(env, now = Date.now(), dispatch = true) {
         for (const f of fixtures(d)) {
           const ko = Date.parse(f.status?.utcTime);
           if (f.status?.cancelled || !(start <= ko && ko < end)) continue;
-          const got = state[matchKey(ko, f.id)]?.chats?.[u.chat_id] || {};
-          if (!(got.report && ((got.videos || []).length || got.link))) pending.push(`${u.chat_id}: ${f.home.name} v ${f.away.name}`);
+          const st = state[matchKey(ko, f.id)] || {};
+          const got = st.chats?.[u.chat_id] || {};
+          // a video may still come after the report and link: keep checking until it's sent
+          const waitVideo = st.expect_video && now - ko < VIDEO_WAIT;
+          if (!(got.report && ((got.videos || []).length || (got.link && !waitVideo)))) pending.push(`${u.chat_id}: ${f.home.name} v ${f.away.name}`);
         }
       }
     }
