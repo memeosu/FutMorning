@@ -12,19 +12,20 @@ Once that worked, I figured plenty of people have the same problem with their ow
 
 Each person follows their own teams, and every morning gets the matches that **kicked off in their overnight window** (default 01:00–08:00 their time), by the end of it:
 
-1. **Match card image**: logos, score, scorers/red cards/VAR, team stats with comparison bars (xG, big chances, shots, passes...), player of the match, next match
+0. **Overnight digest**, when two or more of your matches finished: one picture of every result, grouped by league in your team order, with WIN/DRAW/LOSS, kickoff time and player of the match. The full cards below follow the same order.
+1. **Match card image**: league-coloured stripe, logos in a glow of each club's colour, score, scorers/red cards/VAR, team stats with comparison bars in the clubs' colours (xG, big chances, shots, passes...), player of the match, next match
 2. **Lineups image**: both teams on a pitch in formation with photos, colour-coded FotMob ratings, goal/assist/card/sub icons, and the substitutes
 3. **Highlights video** played right in Telegram (from ESPN, shrunk under Telegram's 50 MB limit when needed)
 4. **YouTube highlights link** instead, when ESPN has no video for that match. It works for any team you follow: the link comes from the club's own channel, or the league's (Premier League, Serie A...)
 
-Commands like `/next`, `/last` and `/table` answer at any time. Everything is free and runs in the cloud, so your PC can be off. Each person's chat is cleared each morning before the new reports.
+Commands like `/next`, `/last` and `/table` answer at any time; `/next` and `/table` answer with pictures (below), and `/settings` changes your teams and window with buttons. Everything is free and runs in the cloud, so your PC can be off. Each person's chat is cleared each morning before the new reports.
 
 ## How it works
 
 | Part | Where | Does |
 |---|---|---|
 | `worker/` | Cloudflare Workers (free) | Answers Telegram commands, keeps users, teams and what was sent in a D1 database, clears old messages, and starts the GitHub run when someone's morning is due |
-| `bot.py`, `render.py` | GitHub Actions (free) | Draws the cards, fetches and shrinks the video, sends everything |
+| `bot.py`, `render.py` | GitHub Actions (free) | Draws the cards and the `/next` and `/table` pictures, fetches and shrinks the video, sends everything |
 | `settings.json` | This repo | Shared settings (below) |
 
 The Worker checks every hour. It starts the workflow only when someone is in their delivery time (an hour before their window ends, until 5 hours after) and one of their matches still lacks the report or the video/link. Days without a match use no GitHub minutes at all. Each match is built once; the video is uploaded to Telegram once and sent to every other follower by its Telegram file id, so more friends cost almost nothing.
@@ -36,6 +37,12 @@ The Worker checks every hour. It starts the workflow only when someone is in the
 | YouTube | Highlights link | The official channels of the two clubs and the league, read through their free RSS feeds. See [Highlights links](#highlights-links) |
 
 If a data source fails, a ⚠️ message with the error is sent to you.
+
+## Pictures for /next and /table
+
+`/next` shows your next 7 days as a picture, by day in your time, with each match marked **Morning report** or **Not in your morning window**. `/table` shows each of your leagues as a picture, your clubs highlighted and the Champions League/relegation places coloured; with more than one league, buttons under it switch between them in the same message.
+
+The Worker can't draw them (Cloudflare's free plan allows about 10 ms of work per request), so the GitHub run draws them after each report run and stores them in the Worker, which sends them instantly. When someone's pictures are missing or a day old, the Worker starts a short drawing run (about a minute, at most every 3 hours). After you follow or drop a team or change your window or time zone, `/next` and `/table` answer in text until the next drawing run. `/next Arsenal` and `/table Arsenal` always answer in text.
 
 ## Highlights links
 
@@ -53,12 +60,13 @@ A club with no official channel found is looked up again after 30 days.
 
 | Command | Reply |
 |---|---|
-| `/next` | Next match for each of your teams, and whether it's in your morning window |
+| `/next` | Your next 7 days as a picture (text for `/next Arsenal`), and whether each match is in your morning window |
 | `/last` | Last result with scorers and red cards, plus a **📊 Full card + highlights** button |
-| `/table` | League table, your team marked ▶ |
+| `/table` | Your league tables as pictures with buttons to switch league (text with your team marked ▶ for `/table Arsenal`) |
 | `/follow Liverpool` / `/unfollow Liverpool` | Your teams (FotMob and ESPN ids are found for you) |
 | `/timezone London` | Your time zone (default Singapore) |
 | `/window 01:00-08:00` | Which kickoffs you get each morning; they arrive by the end time |
+| `/settings` | Your teams with ⬆️ (reorder: the first leads your digest and tables) and ✖️ (asks before dropping), morning window presets, and shortcuts to `/next`, `/table` and `/report` |
 | `/teams` | Your teams and settings |
 | `/report` | Full card + highlights of your latest match now, whichever of your teams played it and whatever time it kicked off (`/report Arsenal` for one team) |
 | `/users` | Only for you: everyone using the bot, with a button to remove each one |
@@ -111,4 +119,4 @@ When the GitHub token expires, `/report` replies with a "GitHub … 401" error: 
 - Without `YOUTUBE_API_KEY`, new clubs are found with a YouTube search. Channels already saved keep working either way.
 - Videos over 50 MB are re-encoded on the GitHub server, which adds about a minute to that run.
 - A match not finished 5 hours after your window ends is skipped (use `/report` later).
-- Free plans: Cloudflare allows 100,000 requests and 5 million database reads a day. GitHub gives 2,000 Actions minutes a month per account, shared by your private repos; a match morning takes a few runs of 1–3 minutes. Logs: `npx wrangler tail` in `worker/`.
+- Free plans: Cloudflare allows 100,000 requests and 5 million database reads a day. GitHub gives 2,000 Actions minutes a month per account, shared by your private repos; a match morning takes a few runs of 1–3 minutes, and the daily picture run about a minute. Logs: `npx wrangler tail` in `worker/`.

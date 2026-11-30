@@ -17,6 +17,7 @@ Standard library only; ffmpeg is used (and installed on GitHub if missing)
 only when a video is over Telegram's 50 MB upload limit.
 """
 import argparse
+import base64
 import json
 import os
 import re
@@ -959,6 +960,128 @@ def delivering(u, now):
                for _, end in (window(u, today), window(u, today - timedelta(days=1))))
 
 
+# ------------------------------------------------ /next and /table images ----
+# The Worker can't draw (Cloudflare's free plan allows ~10 ms per request), so
+# this run draws each person's week and league tables and stores them in the
+# Worker; /next and /table send them instantly and fall back to text.
+IMAGE_MAX_AGE = timedelta(hours=1)        # after a normal run: tables change after matches
+REFRESH_MAX_AGE = timedelta(hours=20)     # the daily refresh run
+
+
+def team_data(fid, cache):
+    if fid not in cache:
+        cache[fid] = get_json(f"{FOTMOB}/teams", id=fid)
+    return cache[fid]
+
+
+def league_tables(data):
+    """[(key, name, league_id, rows, legend)] for each table in a FotMob team page."""
+    out = []
+    for entry in data.get("table") or []:
+        d = entry.get("data") or {}
+        subs = [(d.get("leagueName"), d.get("table"))] if d.get("table") else \
+            [(f"{d.get('leagueName')} · {x.get('leagueName')}", x.get("table")) for x in d.get("tables") or []]
+        for i, (name, table) in enumerate(subs):
+            rows = (table or {}).get("all") or []
+            if rows:
+                out.append((f"{d.get('leagueId')}" + (f"-{i}" if len(subs) > 1 else ""), name, d.get("leagueId"),
+                            rows, d.get("legend") or []))
+    return out
+
+
+def week_days(u, cache, cfg, now):
+    tz, seen, rows = u["zone"], set(), []
+    for t in u["teams"]:
+        try:
+            data = team_data(t["fotmob"], cache)
+        except Exception as e:
+            print(f"  warning: FotMob team {t['name']} failed: {e}")
+            continue
+        for fx in data.get("fixtures", {}).get("allFixtures", {}).get("fixtures", []):
+            st = fx.get("status") or {}
+            if st.get("finished") or st.get("cancelled") or not st.get("utcTime") or fx["id"] in seen:
+                continue
+            ko = parse_time(st["utcTime"])
+            if not (now - timedelta(hours=2) <= ko <= now + timedelta(days=7)):
+                continue
+            seen.add(fx["id"])
+            tour = fx.get("tournament") or {}
+            rows.append({"kickoff": ko, "time": "TBC" if st.get("matchTimeTbd") or st.get("matchDateTbd")
+                         else ko.astimezone(tz).strftime("%H:%M"),
+                         "home": {"name": short_team(fx["home"]["name"], cfg), "id": fx["home"].get("id")},
+                         "away": {"name": short_team(fx["away"]["name"], cfg), "id": fx["away"].get("id")},
+                         "league": tour.get("name", ""), "league_id": tour.get("leagueId"),
+                         "morning": in_window(u, ko)})
+    rows.sort(key=lambda r: r["kickoff"])
+    days, today = {}, now.astimezone(tz).date()
+    for r in rows[:14]:
+        d = r["kickoff"].astimezone(tz).date()
+        label = "Today" if d == today else "Tomorrow" if d == today + timedelta(days=1) else d.strftime("%a %d %b")
+        days.setdefault(d, {"label": label, "rows": []})["rows"].append(r)
+    return list(days.values())
+
+
+def user_images(u, cache, cfg, now):
+    """[(key, title, png)] for this user: the week view, then a table per league in team order."""
+    import render
+    out = []
+    city = u["tz"].split("/")[-1].replace("_", " ")
+    out.append((f"next:{u['chat_id']}", "Coming up", render.week_image(
+        "Coming up", f"Next 7 days · {city} time", week_days(u, cache, cfg, now),
+        f"Morning report: kickoffs {u['window_start']}–{u['window_end']}, sent by {u['window_end']}")))
+    done, mine, found = set(), {t["fotmob"] for t in u["teams"]}, []
+    for t in u["teams"]:
+        try:
+            tables = [x for x in league_tables(team_data(t["fotmob"], cache))
+                      if any(r.get("id") == t["fotmob"] for r in x[3])]
+        except Exception as e:
+            print(f"  warning: table for {t['name']} failed: {e}")
+            continue
+        found.append(tables)
+    # each club's own league first (in team order), then European and other tables
+    ordered = [ts[0] for ts in found if ts] + [x for ts in found for x in ts[1:]]
+    for key, name, league_id, rows, legend in ordered:
+        if key in done:
+            continue
+        done.add(key)
+        out.append((f"table:{u['chat_id']}:{key}", name, render.table_image(name, league_id, rows, legend, mine)))
+    return out
+
+
+def refresh_images(users, cfg, max_age, dry):
+    try:
+        have = {} if dry else api("/api/images")["images"]
+    except Exception as e:  # an older Worker without images: nothing to do
+        print(f"warning: couldn't list images: {e}")
+        return
+    now = datetime.now(timezone.utc)
+    cutoff = (now - max_age).timestamp() * 1000
+    cache = {}
+    for u in users:
+        if not u["teams"]:
+            continue
+        if not dry and have.get(f"next:{u['chat_id']}", 0) > cutoff:
+            continue  # this user's pictures are fresh
+        try:
+            images = user_images(u, cache, cfg, now)
+        except Exception as e:
+            print(f"  warning: couldn't draw pictures for {u['chat_id']}: {type(e).__name__}: {e}")
+            continue
+        for pos, (key, title, png) in enumerate(images):
+            if dry:
+                Path("preview").mkdir(exist_ok=True)
+                path = Path("preview") / (key.replace(":", "-") + ".png")
+                path.write_bytes(png)
+                print(f"[dry run] picture {key}: {path} ({len(png) // 1024} KB)")
+                continue
+            try:
+                api("/api/images", {"key": key, "title": title, "pos": pos,
+                                    "png": base64.b64encode(png).decode("ascii")})
+            except Exception as e:
+                print(f"  warning: couldn't store picture {key}: {e}")
+        print(f"pictures -> {u['chat_id']}: {len(images)}")
+
+
 # ----------------------------------------------------------------- main ----
 def load_config():
     """Shared settings: aliases, short names, league YouTube channels, all_clips."""
@@ -1299,6 +1422,8 @@ def main():
     ap.add_argument("--match", help="send the report and video for this FotMob match id now, "
                                     "whatever its kickoff time (the Telegram /report command)")
     ap.add_argument("--chat", help="only this chat id")
+    ap.add_argument("--refresh-images", action="store_true",
+                    help="only redraw the /next and /table pictures that are a day old or missing")
     args = ap.parse_args()
     testing = bool(args.date)
     now = datetime.now(timezone.utc)
@@ -1312,6 +1437,9 @@ def main():
         users = [u for u in users if u["chat_id"] == str(only)]
         if not users:
             raise RuntimeError(f"chat {only} isn't an approved user")
+    if args.refresh_images:
+        refresh_images(users, cfg, REFRESH_MAX_AGE, args.dry_run)
+        return
     state = {} if testing else load_state()
     load_channels()
 
@@ -1390,6 +1518,11 @@ def main():
         if not args.dry_run:
             save_messages()
             save_channels()
+            if not testing:  # results are in: redraw the tables and weeks that changed
+                try:
+                    refresh_images(users, cfg, IMAGE_MAX_AGE, False)
+                except Exception as e:
+                    print(f"warning: pictures failed: {type(e).__name__}: {e}")
     if errors:
         raise RuntimeError(" | ".join(errors))
 

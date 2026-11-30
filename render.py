@@ -746,6 +746,121 @@ def digest_image(title, subtitle, groups):
     return c.png(y + 60)
 
 
+# ------------------------------------------------------- /next and /table ----
+def week_image(title, subtitle, days, window_note):
+    """Coming fixtures by day. days: [{"label", "rows": [{"time", "home": {"name", "id"},
+    "away": {...}, "league", "league_id", "morning" (arrives in the morning report)}]}]"""
+    urls = [TEAM_IMG.format(r[s]["id"]) for d in days for r in d["rows"] for s in ("home", "away") if r[s].get("id")]
+    urls += [LEAGUE_IMG.format(r["league_id"]) for d in days for r in d["rows"] if r.get("league_id")]
+    imgs = fetch_many(urls)
+    P, ROW, cx = 32, 150, W / 2
+    height = 150 + sum(64 + len(d["rows"]) * ROW + 24 for d in days) + (90 if days else 120)
+    c = Canvas(height + 40)
+    c.rect(0, 0, W, 8, (90, 140, 255))
+    c.text(P + 4, 70, title, 46, "ExtraBold", TEXT, "lm")
+    c.text(P + 4, 116, subtitle, 28, "Medium", MUTED, "lm")
+    y = 150
+    if not days:
+        c.text(cx, y + 50, "No matches in the next 7 days", 30, "SemiBold", MUTED, "mm")
+        return c.png(y + 110)
+    for d in days:
+        c.text(P + 4, y + 30, d["label"].upper(), 26, "Bold", MUTED, "lm")
+        y += 64
+        top = y
+        c.rect(P, top, W - P, top + len(d["rows"]) * ROW, PANEL, r=24)
+        for i, r in enumerate(d["rows"]):
+            ry = top + i * ROW
+            if i:
+                c.line([(P + 28, ry), (W - P - 28, ry)], LINE, 2)
+            for side, lx, nx, anchor in (("home", P + 70, cx - 100, "rm"), ("away", W - P - 70, cx + 100, "lm")):
+                t = r[side]
+                lg = imgs.get(TEAM_IMG.format(t.get("id")))
+                if lg:
+                    c.paste(lg, lx, ry + 56, 60)
+                nm, nfs = c.fit(t["name"], 31, "Bold", 240, 24)
+                c.text(nx, ry + 56, nm, nfs, "Bold", TEXT, anchor)
+            c.text(cx, ry + 56, r["time"], 36, "ExtraBold", TEXT, "mm")
+            # bottom line: competition chip, and whether it comes in the morning report
+            col = league_color(r.get("league_id"))
+            label, lfs = c.fit(r.get("league") or "", 21, "SemiBold", 330)
+            note = "Morning report" if r.get("morning") else "Not in your morning window"
+            lw = c.textlen(label, lfs, "SemiBold") + 30
+            nw = c.textlen(note, 21, "SemiBold") + 30
+            x = cx - (lw + 12 + nw) / 2
+            c.rect(x, ry + 100, x + lw, ry + 132, mix(PANEL, col, 0.28), r=16)
+            c.text(x + lw / 2, ry + 116, label, lfs, "SemiBold", lighten(col, 0.35), "mm")
+            x += lw + 12
+            ncol = (60, 190, 120) if r.get("morning") else FAINT
+            c.rect(x, ry + 100, x + nw, ry + 132, mix(PANEL, ncol, 0.22), r=16)
+            c.text(x + nw / 2, ry + 116, note, 21, "SemiBold", lighten(ncol, 0.25) if r.get("morning") else MUTED, "mm")
+        y = top + len(d["rows"]) * ROW + 24
+    c.text(cx, y + 30, window_note, 24, "Medium", FAINT, "mm")
+    return c.png(y + 64)
+
+
+def table_image(league, league_id, rows, legend, highlight):
+    """A league table. rows: FotMob table rows; highlight: FotMob ids of the followed clubs."""
+    imgs = fetch_many([TEAM_IMG.format(r["id"]) for r in rows] + ([LEAGUE_IMG.format(league_id)] if league_id else []))
+    P, ROW = 32, 58
+    col = league_color(league_id)
+    height = 130 + 56 + len(rows) * ROW + 30 + (len(legend) and 70)
+    c = Canvas(height + 40)
+    c.rect(0, 0, W, 8, col)
+    x = P + 4
+    logo = imgs.get(LEAGUE_IMG.format(league_id))
+    if logo:
+        c.logo_chip(logo, x + 28, 72, 56)
+        x += 72
+    name, fs = c.fit(league, 42, "ExtraBold", W - x - P)
+    c.text(x, 72, name, fs, "ExtraBold", TEXT, "lm")
+    y = 130
+    cols = {"P": 640, "W": 712, "D": 772, "L": 832, "GD": 918, "Pts": W - P - 30}
+    c.text(P + 34, y + 24, "#", 22, "SemiBold", FAINT, "mm")
+    c.text(P + 130, y + 24, "Team", 22, "SemiBold", FAINT, "lm")
+    for k, cxx in cols.items():
+        c.text(cxx, y + 24, k, 22, "SemiBold", FAINT, "mm")
+    y += 56
+    c.rect(P, y, W - P, y + len(rows) * ROW, PANEL, r=20)
+    for i, r in enumerate(rows):
+        ry = y + i * ROW
+        mine = r.get("id") in highlight
+        if mine:
+            c.rect(P + 6, ry + 4, W - P - 6, ry + ROW - 4, mix(PANEL, col, 0.30), r=12)
+        if r.get("qualColor"):
+            try:
+                c.rect(P + 8, ry + 14, P + 13, ry + ROW - 14, hex_rgb(r["qualColor"]), r=2)
+            except ValueError:
+                pass
+        weight = "ExtraBold" if mine else "SemiBold"
+        c.text(P + 34, ry + ROW / 2, str(r.get("idx", i + 1)), 24, weight, TEXT if mine else MUTED, "mm")
+        lg = imgs.get(TEAM_IMG.format(r.get("id")))
+        if lg:
+            c.paste(lg, P + 88, ry + ROW / 2, 38)
+        nm, nfs = c.fit(r.get("shortName") or r.get("name", ""), 27, weight, 440, 22)
+        c.text(P + 122, ry + ROW / 2, nm, nfs, weight, TEXT, "lm")
+        gd = r.get("goalConDiff", 0)
+        vals = {"P": r.get("played"), "W": r.get("wins"), "D": r.get("draws"), "L": r.get("losses"),
+                "GD": f"+{gd}" if isinstance(gd, int) and gd > 0 else gd, "Pts": r.get("pts")}
+        for k, cxx in cols.items():
+            c.text(cxx, ry + ROW / 2, str(vals[k] if vals[k] is not None else ""), 26 if k == "Pts" else 24,
+                   "ExtraBold" if k == "Pts" or mine else "Medium", TEXT if k == "Pts" or mine else MUTED, "mm")
+    y += len(rows) * ROW + 30
+    x = P + 8
+    for item in legend:  # what the colours at the side mean
+        try:
+            lc = hex_rgb(item["color"])
+        except (KeyError, ValueError):
+            continue
+        label = item.get("title", "")
+        w = c.textlen(label, 22, "Medium")
+        if x + w + 40 > W - P:
+            break
+        c.circle(x + 8, y + 22, 8, fill=lc)
+        c.text(x + 24, y + 22, label, 22, "Medium", MUTED, "lm")
+        x += w + 60
+    return c.png(y + (60 if legend else 10))
+
+
 def render_all(m, raw, tz):
     """Returns [(filename, png_bytes, caption_hint)] — card always, pitch when lineups exist."""
     imgs = fetch_many(wanted_images_for(m, raw))

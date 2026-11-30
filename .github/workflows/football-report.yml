@@ -18,6 +18,10 @@ on:
         description: "Optional: only this chat id (used by /report)"
         required: false
         default: ""
+      refresh:
+        description: "Only redraw the /next and /table pictures (the Worker starts this daily)"
+        type: boolean
+        default: false
       dry_run:
         description: "Print to the log instead of sending to Telegram"
         type: boolean
@@ -54,7 +58,8 @@ jobs:
           MATCH: ${{ inputs.match }}
           CHAT: ${{ inputs.chat }}
           DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
-        run: python bot.py ${DATE:+--date "$DATE"} ${MATCH:+--match "$MATCH"} ${CHAT:+--chat "$CHAT"} $DRY_RUN
+          REFRESH: ${{ inputs.refresh && '--refresh-images' || '' }}
+        run: python bot.py ${DATE:+--date "$DATE"} ${MATCH:+--match "$MATCH"} ${CHAT:+--chat "$CHAT"} $REFRESH $DRY_RUN
 
       - name: Keep dry-run images
         if: inputs.dry_run

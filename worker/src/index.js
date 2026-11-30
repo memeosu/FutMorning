@@ -27,12 +27,21 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL, t INTEGER NOT NULL)`,
   // official YouTube channels found by bot.py, per club ("team:<fotmob id>") and league ("league:<fotmob id>")
   `CREATE TABLE IF NOT EXISTS channels (key TEXT PRIMARY KEY, ids TEXT NOT NULL, t INTEGER NOT NULL)`,
+  // /next and /table pictures drawn by bot.py ("next:<chat>", "table:<chat>:<league>"), served at /img/<id>.png
+  `CREATE TABLE IF NOT EXISTS images (key TEXT PRIMARY KEY, id TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', pos INTEGER NOT NULL DEFAULT 0, png BLOB NOT NULL, t INTEGER NOT NULL)`,
 ];
+// columns added after the first release (a duplicate column error means it's already there)
+const MIGRATIONS = ["ALTER TABLE follows ADD COLUMN pos INTEGER"];
 
 let schemaReady = false;
 async function ensureSchema(env) {
   if (schemaReady) return;
   await env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s)));
+  for (const sql of MIGRATIONS) {
+    await env.DB.prepare(sql).run().catch((e) => {
+      if (!/duplicate column/i.test(String(e.message || e))) throw e;
+    });
+  }
   schemaReady = true;
 }
 
@@ -40,6 +49,7 @@ const COMMANDS = [
   ["next", "Next match"],
   ["last", "Last result"],
   ["table", "League table"],
+  ["settings", "Teams, order and morning window, with buttons"],
   ["teams", "Your teams and settings"],
   ["follow", "Follow a team: /follow Liverpool"],
   ["unfollow", "Stop following a team"],
@@ -53,6 +63,7 @@ const OWNER_COMMANDS = [...COMMANDS, ["users", "Who uses the bot"]];
 function help(u) {
   return [
     "<b>Commands</b>",
+    "/settings: your teams, their order and your morning window, with buttons",
     "/next: next match for each of your teams",
     "/last: last result, with a button for the full card + highlights",
     "/table: league table",
@@ -79,6 +90,13 @@ export default {
   async fetch(request, env, ctx) {
     await ensureSchema(env);
     const url = new URL(request.url);
+    env.PUBLIC_URL = url.origin; // where Telegram fetches the /next and /table pictures
+    const img = url.pathname.match(/^\/img\/([0-9a-f-]{36})\.png$/);
+    if (img && request.method === "GET") {
+      const row = await env.DB.prepare("SELECT png FROM images WHERE id = ?").bind(img[1]).first();
+      if (!row) return new Response("not found", { status: 404 });
+      return new Response(new Uint8Array(row.png), { headers: { "content-type": "image/png", "cache-control": "public, max-age=86400" } });
+    }
     if (url.pathname === "/telegram" && request.method === "POST") {
       if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.WEBHOOK_SECRET) {
         return new Response("forbidden", { status: 403 });
@@ -120,6 +138,21 @@ export default {
         }
         return Response.json({ ok: true, stored: rows.length });
       }
+      if (url.pathname === "/api/images" && request.method === "GET") {
+        const { results } = await env.DB.prepare("SELECT key, t FROM images").all();
+        return Response.json({ images: Object.fromEntries(results.map((r) => [r.key, r.t])) });
+      }
+      if (url.pathname === "/api/images" && request.method === "POST") {
+        const { key, title = "", pos = 0, png } = await request.json();
+        if (!/^(next:-?\d+|table:-?\d+:[\w-]+)$/.test(key || "") || typeof png !== "string") {
+          return new Response("bad image", { status: 400 });
+        }
+        const bytes = Uint8Array.from(atob(png), (ch) => ch.charCodeAt(0));
+        if (bytes.length > 1.8e6) return new Response("image too big", { status: 413 });
+        await env.DB.prepare("INSERT OR REPLACE INTO images (key, id, title, pos, png, t) VALUES (?, ?, ?, ?, ?, ?)")
+          .bind(key, crypto.randomUUID(), String(title).slice(0, 80), Number(pos) || 0, bytes, Date.now()).run();
+        return Response.json({ ok: true });
+      }
       if (url.pathname === "/api/messages" && request.method === "POST") {
         const { messages = [] } = await request.json();
         await rememberMany(env, messages);
@@ -135,14 +168,14 @@ export default {
 
   async scheduled(event, env, ctx) {
     await ensureSchema(env);
-    const job = event.cron === "5 * * * *" ? maybeStartRun(env) : clearOld(env).then(() => fillEspnIds(env));
+    const job = event.cron === "5 * * * *" ? maybeStartRun(env) : clearOld(env).then(() => fillEspnIds(env)).then(() => updateCommands(env));
     ctx.waitUntil(job.catch((e) => console.log(event.cron, "failed", e.stack || e)));
   },
 };
 
 // ------------------------------------------------------------ telegram ----
 async function tg(env, method, body) {
-  const r = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
+  const r = await fetch(`${env.TELEGRAM_API || "https://api.telegram.org"}/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -183,7 +216,7 @@ const isOwner = (env, chat) => String(chat) === String(env.TELEGRAM_CHAT_ID);
 const getUser = (env, chat) => env.DB.prepare("SELECT * FROM users WHERE chat_id = ?").bind(String(chat)).first();
 
 async function getFollows(env, chat) {
-  const { results } = await env.DB.prepare("SELECT * FROM follows WHERE chat_id = ? ORDER BY rowid").bind(String(chat)).all();
+  const { results } = await env.DB.prepare("SELECT * FROM follows WHERE chat_id = ? ORDER BY COALESCE(pos, rowid), rowid").bind(String(chat)).all();
   return results.map((r) => ({ name: r.name, fotmob: r.fotmob, espn: r.espn ?? null, youtube: JSON.parse(r.youtube || "[]") }));
 }
 
@@ -201,7 +234,7 @@ async function ensureOwner(env) {
 async function apiUsers(env) {
   await ensureOwner(env);
   const { results: users } = await env.DB.prepare("SELECT * FROM users WHERE status = 'active'").all();
-  const { results: follows } = await env.DB.prepare("SELECT * FROM follows").all();
+  const { results: follows } = await env.DB.prepare("SELECT * FROM follows ORDER BY COALESCE(pos, rowid), rowid").all();
   return users.map((u) => ({
     chat_id: u.chat_id, name: u.name, tz: u.tz, window_start: u.window_start, window_end: u.window_end,
     teams: follows.filter((f) => f.chat_id === u.chat_id)
@@ -328,14 +361,32 @@ async function maybeStartRun(env, now = Date.now(), dispatch = true) {
       }
     }
   }
-  if (!pending.length) return { started: false, pending };
+  if (!pending.length) return { started: false, pending, refreshed: await maybeRefreshImages(env, users, follows, now, dispatch) };
   console.log("starting run for", pending.join("; "));
   if (dispatch) {
     await gh(env, `/actions/workflows/football-report.yml/dispatches`, {
       method: "POST", body: JSON.stringify({ ref: "main", inputs: {} }),
     });
   }
-  return { started: true, pending };
+  return { started: true, pending }; // that run redraws the pictures too
+}
+
+// Someone's /next or /table picture is missing or a day old: a short drawing run,
+// at most every 3 hours (about a minute of GitHub Actions each).
+async function maybeRefreshImages(env, users, follows, now, dispatch) {
+  const { results } = await env.DB.prepare("SELECT key, t FROM images WHERE key LIKE 'next:%'").all();
+  const drawn = Object.fromEntries(results.map((r) => [r.key, r.t]));
+  const stale = users.filter((u) => follows.some((f) => f.chat_id === u.chat_id) && !(drawn[`next:${u.chat_id}`] > now - 20 * 3600e3));
+  if (!stale.length) return false;
+  const last = await env.DB.prepare("SELECT t FROM state WHERE key = '_pictures'").first();
+  if (last && now - last.t < 3 * 3600e3) return false;
+  if (dispatch) {
+    await gh(env, `/actions/workflows/football-report.yml/dispatches`, {
+      method: "POST", body: JSON.stringify({ ref: "main", inputs: { refresh: "true" } }),
+    });
+  }
+  await env.DB.prepare("INSERT OR REPLACE INTO state (key, value, t) VALUES ('_pictures', '{}', ?)").bind(now).run();
+  return true;
 }
 
 // same key bot.py uses: kickoff (UTC) + FotMob match id
@@ -361,6 +412,13 @@ async function handleUpdate(update, env) {
         await decide(env, q, action, arg);
       } else if (action === "report" && active) {
         note = (await startReport(env, user, arg)).note;
+      } else if (action === "tbl" && active) {
+        await showTable(env, user, Number(arg), q.message.message_id);
+      } else if (action === "st" && active) {
+        note = await settingsAction(env, user, q.data.split(":").slice(1), q.message.message_id);
+      } else if (action === "go" && active) {
+        const go = { next: () => cmdNext(env, user, ""), table: () => cmdTable(env, user, ""), report: () => cmdReport(env, user, "") }[arg];
+        if (go) await go();
       }
     } catch (e) {
       note = `Failed: ${e.message}`.slice(0, 190);
@@ -392,6 +450,7 @@ async function handleUpdate(update, env) {
       last: () => cmdLast(env, user, arg),
       table: () => cmdTable(env, user, arg),
       teams: () => cmdTeams(env, user),
+      settings: () => cmdSettings(env, user),
       follow: () => cmdFollow(env, user, arg),
       unfollow: () => cmdUnfollow(env, user, arg),
       timezone: () => cmdTimezone(env, user, arg),
@@ -406,6 +465,129 @@ async function handleUpdate(update, env) {
     console.log(cmd, "failed", e.stack || e);
     await send(env, chat, `⚠️ /${cmd} failed: ${esc(e.message)}`);
   }
+}
+
+// ------------------------------------------------- pictures (drawn by bot.py) ----
+const IMAGE_FRESH = 36 * 3600e3;
+
+async function freshImages(env, pattern) {
+  const { results } = await env.DB.prepare("SELECT key, id, title, pos, t FROM images WHERE key LIKE ? AND t > ? ORDER BY pos")
+    .bind(pattern, Date.now() - IMAGE_FRESH).all();
+  return results;
+}
+
+async function dropImages(env, chat) {
+  // the user's teams, zone or window changed: back to text until the next drawing run
+  await env.DB.prepare("DELETE FROM images WHERE key = ? OR key LIKE ?").bind(`next:${chat}`, `table:${chat}:%`).run();
+}
+
+const picUrl = (env, pic) => `${env.PUBLIC_URL}/img/${pic.id}.png?v=${pic.t}`;
+
+async function sendPicture(env, chat, pic, caption, extra = {}) {
+  const msg = await tg(env, "sendPhoto", { chat_id: chat, photo: picUrl(env, pic), caption, parse_mode: "HTML", ...extra });
+  await remember(env, chat, msg.message_id);
+  return msg;
+}
+
+// One message for all the user's tables: buttons switch between leagues.
+async function showTable(env, user, index, messageId) {
+  const pics = await freshImages(env, `table:${user.chat_id}:%`);
+  if (!pics.length) return null;
+  const i = Math.min(Math.max(index, 0), pics.length - 1);
+  const buttons = pics.length > 1
+    ? { inline_keyboard: chunk(pics.map((p, j) => ({ text: (j === i ? "• " : "") + p.title, callback_data: `tbl:${j}` })), 2) }
+    : undefined;
+  const caption = `🏆 <b>${esc(pics[i].title)}</b>`;
+  if (messageId) {
+    return tg(env, "editMessageMedia", {
+      chat_id: user.chat_id, message_id: messageId,
+      media: { type: "photo", media: picUrl(env, pics[i]), caption, parse_mode: "HTML" }, reply_markup: buttons,
+    }).catch((e) => { if (!/not modified/i.test(e.message)) throw e; });
+  }
+  return sendPicture(env, user.chat_id, pics[i], caption, buttons ? { reply_markup: buttons } : {});
+}
+
+function chunk(list, n) {
+  const out = [];
+  for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n));
+  return out;
+}
+
+// ------------------------------------------------------------ /settings ----
+const WINDOWS = ["00:00-08:00", "01:00-08:00", "02:00-09:00", "05:00-11:00"];
+
+async function settingsView(env, user) {
+  const teams = await getFollows(env, user.chat_id);
+  const text = [
+    "⚙️ <b>Settings</b>",
+    "",
+    "<b>Your teams</b> (the first leads your digest and tables)",
+    ...(teams.length ? teams.map((t, i) => `${i + 1}. ${esc(t.name)}`) : ["None yet: /follow Real Madrid"]),
+    "",
+    `🌅 <b>Morning window</b>: kickoffs ${user.window_start}–${user.window_end}, sent by ${user.window_end}`,
+    `🕐 <b>Time zone</b>: ${esc(user.tz)} (change with <code>/timezone London</code>)`,
+    "",
+    "Add a team with <code>/follow Liverpool</code>.",
+  ].join("\n");
+  const rows = teams.map((t, i) => [
+    ...(i ? [{ text: `⬆️ ${t.name}`, callback_data: `st:up:${t.fotmob}` }] : []),
+    { text: `✖️ ${t.name}`, callback_data: `st:rm:${t.fotmob}` },
+  ]);
+  const current = `${user.window_start}-${user.window_end}`;
+  rows.push(WINDOWS.map((w) => ({ text: (w === current ? "✓ " : "") + w.replace("-", "–"), callback_data: `st:win:${w.replace(/:/g, "")}` })).slice(0, 2));
+  rows.push(WINDOWS.map((w) => ({ text: (w === current ? "✓ " : "") + w.replace("-", "–"), callback_data: `st:win:${w.replace(/:/g, "")}` })).slice(2));
+  rows.push([
+    { text: "📅 Next", callback_data: "go:next" },
+    { text: "🏆 Table", callback_data: "go:table" },
+    { text: "🎬 Report", callback_data: "go:report" },
+  ]);
+  return { text, reply_markup: { inline_keyboard: rows } };
+}
+
+async function cmdSettings(env, user) {
+  const v = await settingsView(env, user);
+  return send(env, user.chat_id, v.text, { reply_markup: v.reply_markup });
+}
+
+async function settingsAction(env, user, [what, arg, confirm], messageId) {
+  const teams = await getFollows(env, user.chat_id);
+  let note = "";
+  if (what === "up" || what === "rm") {
+    const i = teams.findIndex((t) => String(t.fotmob) === arg);
+    if (i < 0) return "That team isn't in your list any more.";
+    if (what === "up" && i > 0) {
+      [teams[i - 1], teams[i]] = [teams[i], teams[i - 1]];
+      await env.DB.batch(teams.map((t, j) => env.DB.prepare("UPDATE follows SET pos = ? WHERE chat_id = ? AND fotmob = ?").bind(j, user.chat_id, t.fotmob)));
+      note = `${teams[i - 1].name} moved up`;
+    }
+    if (what === "rm") {
+      if (confirm !== "yes") { // ask first: a stray tap shouldn't drop a team
+        await tg(env, "editMessageReplyMarkup", {
+          chat_id: user.chat_id, message_id: messageId,
+          reply_markup: { inline_keyboard: [[
+            { text: `Yes, stop following ${teams[i].name}`, callback_data: `st:rm:${arg}:yes` },
+            { text: "Cancel", callback_data: "st:back" },
+          ]] },
+        });
+        return "";
+      }
+      await env.DB.prepare("DELETE FROM follows WHERE chat_id = ? AND fotmob = ?").bind(user.chat_id, teams[i].fotmob).run();
+      note = `Stopped following ${teams[i].name}`;
+    }
+    await dropImages(env, user.chat_id);
+  } else if (what === "win") {
+    const m = (arg || "").match(/^(\d{2})(\d{2})-(\d{2})(\d{2})$/);
+    if (!m) return "";
+    const start = `${m[1]}:${m[2]}`, end = `${m[3]}:${m[4]}`;
+    await env.DB.prepare("UPDATE users SET window_start = ?, window_end = ? WHERE chat_id = ?").bind(start, end, user.chat_id).run();
+    Object.assign(user, { window_start: start, window_end: end });
+    await dropImages(env, user.chat_id);
+    note = `Morning window ${start}–${end}`;
+  }
+  const v = await settingsView(env, user);
+  await tg(env, "editMessageText", { chat_id: user.chat_id, message_id: messageId, text: v.text, parse_mode: "HTML", reply_markup: v.reply_markup })
+    .catch((e) => { if (!/not modified/i.test(e.message)) throw e; });
+  return note;
 }
 
 // Teams to answer about: the one named in the command, or all of the user's teams.
@@ -423,6 +605,10 @@ async function targetTeams(env, user, arg) {
 }
 
 async function cmdNext(env, user, arg) {
+  if (!arg) {
+    const pic = (await freshImages(env, `next:${user.chat_id}`))[0];
+    if (pic) return sendPicture(env, user.chat_id, pic, "📅 <b>Coming up</b> · /next Arsenal for one team");
+  }
   const { mine, teams } = await targetTeams(env, user, arg);
   const lines = [];
   for (const t of teams) {
@@ -480,6 +666,7 @@ async function cmdReport(env, user, arg) {
 }
 
 async function cmdTable(env, user, arg) {
+  if (!arg && (await freshImages(env, `table:${user.chat_id}:%`)).length) return showTable(env, user, 0);
   const { teams } = await targetTeams(env, user, arg);
   const seen = new Set();
   for (const t of teams) {
@@ -529,6 +716,7 @@ async function cmdFollow(env, user, arg) {
   const other = await env.DB.prepare("SELECT youtube FROM follows WHERE fotmob = ? AND youtube != '[]' LIMIT 1").bind(fotmob).first();
   await env.DB.prepare("INSERT INTO follows (chat_id, fotmob, name, espn, youtube) VALUES (?, ?, ?, ?, ?)")
     .bind(user.chat_id, fotmob, found.name, espn, other?.youtube || "[]").run();
+  await dropImages(env, user.chat_id);
   await send(env, user.chat_id,
     `✅ Now following <b>${esc(found.name)}</b> (${esc(found.leagueName || "")}).\n` +
       "🎬 Highlights: the video from ESPN where it has the rights (LaLiga yes, Premier League no), " +
@@ -540,6 +728,7 @@ async function cmdUnfollow(env, user, arg) {
   const team = (await getFollows(env, user.chat_id)).find((t) => sameName(t.name, arg));
   if (!team) return send(env, user.chat_id, `You don't follow "${esc(arg)}". /teams shows your teams.`);
   await env.DB.prepare("DELETE FROM follows WHERE chat_id = ? AND fotmob = ?").bind(user.chat_id, team.fotmob).run();
+  await dropImages(env, user.chat_id);
   await send(env, user.chat_id, `Stopped following <b>${esc(team.name)}</b>.`);
 }
 
@@ -550,6 +739,7 @@ async function cmdTimezone(env, user, arg) {
   const tz = findTimezone(arg);
   if (!tz) return send(env, user.chat_id, `I don't know "${esc(arg)}". Try a big city near you, e.g. <code>/timezone London</code>.`);
   await env.DB.prepare("UPDATE users SET tz = ? WHERE chat_id = ?").bind(tz, user.chat_id).run();
+  await dropImages(env, user.chat_id);
   await send(env, user.chat_id, `🕐 Time zone set to <b>${esc(tz)}</b> (now ${fmtTime(new Date(), tz)}).\nReports for kickoffs ${user.window_start}–${user.window_end} your time arrive by ${user.window_end}.`);
 }
 
@@ -564,6 +754,7 @@ async function cmdWindow(env, user, arg) {
     return send(env, user.chat_id, "The window must be at least an hour within one day, e.g. <code>/window 01:00-08:00</code>.");
   }
   await env.DB.prepare("UPDATE users SET window_start = ?, window_end = ? WHERE chat_id = ?").bind(start, end, user.chat_id).run();
+  await dropImages(env, user.chat_id);
   await send(env, user.chat_id, `🌅 You'll get matches kicking off <b>${start}–${end}</b> (${esc(user.tz)}), sent by ${end}.`);
 }
 
@@ -675,6 +866,19 @@ function leagueTable(d, teamId) {
 }
 
 // ---------------------------------------------------------------- ESPN ----
+// Telegram's command menu, updated once after a deploy that changes it.
+const COMMANDS_VERSION = "2";
+async function updateCommands(env) {
+  const row = await env.DB.prepare("SELECT value FROM state WHERE key = '_commands'").first();
+  if (row?.value === JSON.stringify(COMMANDS_VERSION)) return;
+  const asList = (cmds) => cmds.map(([command, description]) => ({ command, description }));
+  await tg(env, "setMyCommands", { commands: asList(COMMANDS) });
+  await tg(env, "setMyCommands", { commands: asList(OWNER_COMMANDS), scope: { type: "chat", chat_id: Number(env.TELEGRAM_CHAT_ID) } });
+  // a far-future time keeps the row out of the weekly state clean-up
+  await env.DB.prepare("INSERT OR REPLACE INTO state (key, value, t) VALUES ('_commands', ?, ?)")
+    .bind(JSON.stringify(COMMANDS_VERSION), Date.now() + 3650 * 86400e3).run();
+}
+
 // Follows saved without an ESPN id (an older lookup failed): try a few each hour.
 async function fillEspnIds(env, max = 5) {
   const { results } = await env.DB.prepare("SELECT DISTINCT fotmob, name FROM follows WHERE espn IS NULL LIMIT ?").bind(max).all();
@@ -847,4 +1051,4 @@ function until(d) {
 }
 
 // exported for the local test
-export const _test = { clearOld, maybeStartRun, espnTeamId, searchTeam, fillEspnIds, cmdReport, matchKey, findTimezone, shortName, startOfDay, SCHEMA };
+export const _test = { clearOld, maybeStartRun, maybeRefreshImages, espnTeamId, searchTeam, fillEspnIds, cmdReport, matchKey, findTimezone, shortName, startOfDay, SCHEMA };
