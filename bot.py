@@ -1136,6 +1136,13 @@ def send_report(mu, u, link, dry, st, cache, on_first_sent):
 
 def process(c, recipients, cfg, state, persist, force, dry):
     """Build the match once, then deliver to each recipient what they haven't had."""
+    b = build_match(c, recipients, cfg, state, force)
+    if b:
+        deliver(b, c, recipients, cfg, persist, dry)
+
+
+def build_match(c, recipients, cfg, state, force):
+    """Fetch the match, its video and highlights link. None if it isn't finished yet."""
     fotmob_ids = {t["fotmob"] for t in c["team_info"] if t.get("fotmob") is not None}
     espn_ids = {str(t["espn"]) for t in c["team_info"] if t.get("espn") is not None}
 
@@ -1167,8 +1174,12 @@ def process(c, recipients, cfg, state, persist, force, dry):
     videos = espn_videos(summary, m["kickoff"], cfg["all_clips"]) if summary and looking else []
     want_link = looking and not videos and any(not cs.get("link") for cs in chats.values())
     link = find_youtube(m, c["team_info"], cfg) if want_link else None
-    cache = {}
+    return {"m": m, "st": st, "chats": chats, "videos": videos, "link": link, "label": label}
 
+
+def deliver(b, c, recipients, cfg, persist, dry):
+    m, st, chats, videos, link, label = (b[k] for k in ("m", "st", "chats", "videos", "link", "label"))
+    cache = {}
     for u in recipients:
         cs, chat = chats[u["chat_id"]], u["chat_id"]
         try:
@@ -1201,6 +1212,83 @@ def process(c, recipients, cfg, state, persist, force, dry):
             print(f"  ERROR sending {label} to {chat}: {type(e).__name__}: {redact(str(e))}", file=sys.stderr)
     if not videos and not link:
         print(f"{label}: no video or highlights link yet")
+
+
+# -------------------------------------------------------------- digest ----
+def user_result(mu):
+    return {"✅": "W", "❌": "L", "🟰": "D"}.get(result_emoji(mu))
+
+
+def digest_groups(u, items, cfg):
+    """This user's overnight results grouped by league: their first-followed team's league first."""
+    order = {t["fotmob"]: i for i, t in enumerate(u["teams"])}
+    tz = u["zone"]
+    groups = {}
+    for c, b in items:
+        m = b["m"]
+        mu = for_user(m, c, u, cfg)
+        try:
+            import render
+            hc, ac = render.team_colors(m["raw"]) if m.get("raw") else (None, None)
+        except Exception:
+            hc = ac = None
+        ids = [t["id"] for t in m["raw"]["header"]["teams"][:2]] if m.get("raw") else [None, None]
+        side_color = hc if mu["home"]["followed"] else ac if mu["away"]["followed"] else None
+        note = {"PEN": f"Pens {m['pens'][0]}–{m['pens'][1]}" if m.get("pens") else "Penalties",
+                "AET": "After extra time"}.get(m["status"], "")
+        motm = f"Player of the match: {m['motm'][0]} {m['motm'][1]:.1f}" if m.get("motm") and m["motm"][0] and m["motm"][1] \
+            else f"Player of the match: {m['motm'][0]}" if m.get("motm") and m["motm"][0] else ""
+        kick = m["kickoff"].astimezone(tz).strftime("%H:%M")
+        rank = min((order.get(f, 99) for f in c["teams"] if f in u["ids"]), default=99)
+        row = {"home": {"name": mu.get("short_home") or m["home"]["name"], "id": ids[0], "score": m["home"]["score"]},
+               "away": {"name": mu.get("short_away") or m["away"]["name"], "id": ids[1], "score": m["away"]["score"]},
+               "color": side_color, "result": user_result(mu),
+               "note": " · ".join(x for x in (kick, note) if x), "motm": motm,
+               "_rank": rank, "_kickoff": m["kickoff"], "_caption": f"{result_emoji(mu)} {score_line(mu)}"}
+        key = m.get("league") or "Other"
+        g = groups.setdefault(key, {"league": key, "league_id": m.get("fotmob_league"), "rows": [], "_rank": rank})
+        g["_rank"] = min(g["_rank"], rank)
+        g["rows"].append(row)
+    out = sorted(groups.values(), key=lambda g: (g["_rank"], g["league"]))
+    for g in out:
+        g["rows"].sort(key=lambda r: (r["_rank"], r["_kickoff"]))
+    return out
+
+
+def card_order(item, built):
+    """Leagues in the order people follow their teams, then the team order, then kickoff."""
+    def rank(c, rec):
+        return min((next((i for i, t in enumerate(u["teams"]) if t["fotmob"] == f), 99)
+                    for u in rec for f in c["teams"] if f in u["ids"]), default=99)
+    c, rec, b = item
+    league = b["m"].get("league") or ""
+    league_rank = min(rank(c2, r2) for c2, r2, b2 in built if (b2["m"].get("league") or "") == league)
+    return (league_rank, league, rank(c, rec), c["kickoff"])
+
+
+def send_digest(u, items, cfg, dry):
+    """One picture of all of this user's new results, before their full match cards."""
+    groups = digest_groups(u, items, cfg)
+    n = sum(len(g["rows"]) for g in groups)
+    today = datetime.now(timezone.utc).astimezone(u["zone"])
+    caption = ("🌅 <b>Overnight results</b>\n" + "\n".join(r["_caption"] for g in groups for r in g["rows"]))[:1000]
+    try:
+        import render
+        png = render.digest_image("Overnight results", f"{today.strftime('%a %d %b')} · {n} matches", groups)
+    except Exception as e:  # never let the summary block the reports
+        print(f"  warning: couldn't draw the digest, sending text: {type(e).__name__}: {e}")
+        tg_send(caption, u["chat_id"], dry)
+        return
+    if dry:
+        Path("preview").mkdir(exist_ok=True)
+        path = Path("preview") / f"digest-{u['chat_id']}.png"
+        path.write_bytes(png)
+        print(f"[dry run] digest for {u['chat_id']}: {path} ({len(png) // 1024} KB)\n{caption}\n" + "-" * 40)
+        return
+    body, ctype = multipart({"chat_id": u["chat_id"], "caption": caption, "parse_mode": "HTML"},
+                            [("photo", "digest.png", png, "image/png")])
+    tg_call("sendPhoto", data=body, headers={"Content-Type": ctype}, timeout=120)
+    print(f"digest -> {u['chat_id']}: {n} matches")
 
 
 def main():
@@ -1262,6 +1350,7 @@ def main():
 
     errors = []
     try:
+        built = []  # every finished match first, so a digest can go out before the full cards
         for c, recipients in plan:
             if not recipients:
                 continue
@@ -1273,8 +1362,27 @@ def main():
                        for u in recipients):
                     continue  # everyone already has the report and the video/link
             try:
-                process(c, recipients, cfg, state, persist, testing or bool(args.match), args.dry_run)
+                b = build_match(c, recipients, cfg, state, testing or bool(args.match))
+                if b:
+                    built.append((c, recipients, b))
             except Exception as e:  # one bad match shouldn't stop the others
+                errors.append(f"{c['key']}: {type(e).__name__}: {e}")
+                print(f"ERROR {errors[-1]}", file=sys.stderr)
+        if not args.match:  # two or more new results for someone: a summary picture first
+            for u in users:
+                new = [(c, b) for c, rec, b in built if u in rec and not b["chats"][u["chat_id"]].get("report")]
+                if len(new) >= 2:
+                    try:
+                        send_digest(u, new, cfg, args.dry_run)
+                    except Exception as e:
+                        print(f"  ERROR sending the digest to {u['chat_id']}: {type(e).__name__}: {redact(str(e))}",
+                              file=sys.stderr)
+        keys = [card_order(x, built) for x in built]  # the full cards follow the digest's order
+        built = [x for _, x in sorted(zip(keys, built), key=lambda kx: kx[0])]
+        for c, recipients, b in built:
+            try:
+                deliver(b, c, recipients, cfg, persist, args.dry_run)
+            except Exception as e:
                 errors.append(f"{c['key']}: {type(e).__name__}: {e}")
                 print(f"ERROR {errors[-1]}", file=sys.stderr)
     finally:

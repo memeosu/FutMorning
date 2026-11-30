@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 S = 2
 W = 1080
@@ -36,6 +36,32 @@ RED = (230, 57, 53)
 GREEN = (34, 180, 90)
 
 # stats where the lower number is the better one
+# league accents (FotMob league ids), bright enough to read on the dark cards
+LEAGUE_COLORS = {
+    47: (150, 96, 230),   # Premier League
+    87: (255, 85, 70),    # LaLiga
+    55: (40, 140, 240),   # Serie A
+    54: (225, 40, 50),    # Bundesliga
+    53: (205, 225, 40),   # Ligue 1
+    42: (70, 120, 255),   # Champions League
+    73: (255, 140, 20),   # Europa League
+    10216: (30, 200, 120),  # Conference League
+    132: (230, 60, 60),   # FA Cup
+    133: (60, 170, 255),  # EFL Cup
+    138: (240, 200, 60),  # Copa del Rey
+    61: (40, 200, 140),   # Liga Portugal
+    57: (250, 110, 40),   # Eredivisie
+}
+LEAGUE_FALLBACK = (120, 130, 150)
+
+
+def league_color(league_id):
+    try:
+        return LEAGUE_COLORS.get(int(league_id), LEAGUE_FALLBACK)
+    except (TypeError, ValueError):
+        return LEAGUE_FALLBACK
+
+
 LOWER_IS_BETTER = {"Fouls", "Offsides", "Yellows", "Reds", "Big ch. miss"}
 
 _fonts = {}
@@ -169,6 +195,22 @@ class Canvas:
         else:
             mask = tile.split()[3]
         self.img.paste(tile.convert("RGB"), (int((cx - size / 2) * S), int((cy - size / 2) * S)), mask)
+
+    def glow(self, cx, cy, rad, color, clip, alpha=90):
+        """A soft patch of a club's colour behind its crest, kept inside the clip box (x0, y0, x1, y1, r)."""
+        layer = Image.new("L", self.img.size, 0)
+        ImageDraw.Draw(layer).ellipse([(cx - rad) * S, (cy - rad) * S, (cx + rad) * S, (cy + rad) * S], fill=alpha)
+        layer = layer.filter(ImageFilter.GaussianBlur(rad * S * 0.45))
+        mask = Image.new("L", self.img.size, 0)
+        x0, y0, x1, y1, r = clip
+        ImageDraw.Draw(mask).rounded_rectangle([x0 * S, y0 * S, x1 * S, y1 * S], radius=r * S, fill=255)
+        layer = Image.composite(layer, Image.new("L", self.img.size, 0), mask)
+        self.img.paste(Image.new("RGB", self.img.size, color), (0, 0), layer)
+
+    def logo_chip(self, im, cx, cy, size):
+        """League logos are drawn for light backgrounds: put them on a light disc."""
+        self.circle(cx, cy, size / 2, fill=(238, 240, 244))
+        self.paste(im, cx, cy, size * 0.68)
 
     def png(self, height):
         im = self.img.crop((0, 0, W * S, int(height * S))).resize((W, int(height)), Image.LANCZOS)
@@ -304,13 +346,15 @@ def match_card(m, raw, tz, imgs):
     home_t, away_t = raw["header"]["teams"][:2]
     hc, ac = team_colors(raw)
 
-    # top line: league + date
+    # league stripe, then league + date
+    league_id = general.get("parentLeagueId") or general.get("leagueId")
+    c.rect(0, 0, W, 8, league_color(league_id))
     y = 30
     x = P + 4
-    league_logo = imgs.get(LEAGUE_IMG.format(general.get("parentLeagueId") or general.get("leagueId")))
+    league_logo = imgs.get(LEAGUE_IMG.format(league_id))
     if league_logo:
-        c.paste(league_logo, x + 20, y + 20, 40)
-        x += 54
+        c.logo_chip(league_logo, x + 22, y + 20, 44)
+        x += 58
     league = " · ".join(t for t in (m["league"], m["round"]) if t)
     league, ls = c.fit(league, 30, "SemiBold", 560)
     c.text(x, y + 20, league, ls, "SemiBold", MUTED, "lm")
@@ -323,11 +367,13 @@ def match_card(m, raw, tz, imgs):
     top = y
     ph = 344 + (len(events) * 52 + 30 if events else 0)
     c.rect(P, top, W - P, top + ph, PANEL, r=28)
-    for t, short, xx in ((home_t, m.get("short_home"), 200), (away_t, m.get("short_away"), W - 200)):
+    for xx, col in ((205, hc), (W - 205, ac)):
+        c.glow(xx, top + 108, 120, col, (P, top, W - P, top + ph, 28), alpha=70)
+    for t, short, xx in ((home_t, m.get("short_home"), 205), (away_t, m.get("short_away"), W - 205)):
         logo = imgs.get(TEAM_IMG.format(t["id"]))
         if logo:
             c.paste(logo, xx, top + 108, 140)
-        name, fs = c.fit(short or t["name"], 38, "Bold", 330, 28)
+        name, fs = c.fit(short or t["name"], 38, "Bold", 300, 28)
         c.text(xx, top + 206, name, fs, "Bold", TEXT, "ma")
 
     gh, ga = m["home"]["score"], m["away"]["score"]
@@ -635,6 +681,69 @@ def lineup_image(raw, imgs):
         y += ph + 16
     c.text(W / 2, y + 12, "Ratings: FotMob", 20, "Medium", FAINT, "mm")
     return c.png(y + 36)
+
+
+# -------------------------------------------------------------- digest ----
+RESULT_STYLE = {"W": ("WIN", GREEN), "L": ("LOSS", RED), "D": ("DRAW", (110, 118, 132))}
+
+
+def digest_image(title, subtitle, groups):
+    """One card with every overnight result, grouped by league.
+    groups: [{"league", "league_id", "rows": [{"home": {"name", "id", "score"}, "away": {...},
+    "color" (the followed club's colour), "result" ("W"/"D"/"L"/None), "note", "motm"}]}]"""
+    urls = [LEAGUE_IMG.format(g["league_id"]) for g in groups if g.get("league_id")]
+    urls += [TEAM_IMG.format(r[s]["id"]) for g in groups for r in g["rows"] for s in ("home", "away") if r[s].get("id")]
+    imgs = fetch_many(urls)
+    P, ROW, cx = 32, 178, W / 2
+    height = 150 + sum(70 + len(g["rows"]) * ROW + 28 for g in groups) + 70
+    c = Canvas(height + 50)
+    c.rect(0, 0, W, 8, (90, 100, 120))
+    x0 = 0
+    for g in groups:  # the stripe shows every league of the night
+        w = W / len(groups)
+        c.rect(x0, 0, x0 + w, 8, league_color(g.get("league_id")))
+        x0 += w
+    c.text(P + 4, 70, title, 46, "ExtraBold", TEXT, "lm")
+    c.text(P + 4, 116, subtitle, 28, "Medium", MUTED, "lm")
+    y = 150
+    for g in groups:
+        col = league_color(g.get("league_id"))
+        x = P + 4
+        logo = imgs.get(LEAGUE_IMG.format(g.get("league_id")))
+        if logo:
+            c.logo_chip(logo, x + 22, y + 30, 44)
+            x += 58
+        name, fs = c.fit(g["league"].upper(), 26, "Bold", W - 2 * P - 80)
+        c.text(x, y + 30, name, fs, "Bold", col, "lm")
+        y += 70
+        top = y
+        c.rect(P, top, W - P, top + len(g["rows"]) * ROW, PANEL, r=24)
+        for i, r in enumerate(g["rows"]):
+            ry = top + i * ROW
+            if i:
+                c.line([(P + 28, ry), (W - P - 28, ry)], LINE, 2)
+            if r.get("color"):  # the followed club's colour down the side
+                c.rect(P + 12, ry + 24, P + 19, ry + ROW - 24, r["color"], r=4)
+            for side, lx, nx, anchor in (("home", P + 72, cx - 112, "rm"), ("away", W - P - 72, cx + 112, "lm")):
+                t = r[side]
+                lg = imgs.get(TEAM_IMG.format(t.get("id")))
+                if lg:
+                    c.paste(lg, lx, ry + 62, 66)
+                nm, nfs = c.fit(t["name"], 32, "Bold", 232, 24)
+                c.text(nx, ry + 62, nm, nfs, "Bold", TEXT, anchor)
+            c.text(cx, ry + 58, f"{r['home']['score']}–{r['away']['score']}", 56, "ExtraBold", TEXT, "mm")
+            if r.get("result") in RESULT_STYLE:
+                label, rc = RESULT_STYLE[r["result"]]
+                w = c.textlen(label, 18, "ExtraBold") + 28
+                c.rect(cx - w / 2, ry + 98, cx + w / 2, ry + 126, rc, r=14)
+                c.text(cx, ry + 112, label, 18, "ExtraBold", (255, 255, 255), "mm")
+            line = " · ".join(x for x in (r.get("note"), r.get("motm")) if x)
+            if line:
+                line, lfs = c.fit(line, 24, "Medium", W - 2 * P - 80)
+                c.text(cx, ry + 152, line, lfs, "Medium", MUTED, "mm")
+        y = top + len(g["rows"]) * ROW + 28
+    c.text(cx, y + 26, "Full match cards below", 24, "Medium", FAINT, "mm")
+    return c.png(y + 60)
 
 
 def render_all(m, raw, tz):
