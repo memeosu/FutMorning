@@ -1065,6 +1065,14 @@ def week_days(u, cache, cfg, now):
 def user_images(u, cache, cfg, now):
     """[(key, title, png)] for this user: the week view, then a table per league in team order."""
     import render
+    missing = []
+    for t in u["teams"]:  # a half-empty picture is worse than yesterday's: keep the old ones
+        try:
+            team_data(t["fotmob"], cache)
+        except Exception as e:
+            missing.append(f"{t['name']} ({e})")
+    if missing:
+        raise RuntimeError("no FotMob data for " + ", ".join(missing) + "; keeping the current pictures")
     out = []
     city = u["tz"].split("/")[-1].replace("_", " ")
     out.append((f"next:{u['chat_id']}", "Coming up", render.week_image(
