@@ -858,7 +858,16 @@ async function cmdTable(env, user, arg, all = false) {
     if (pics.length && (!want || tablesMatch(user, pics, want))) return showTable(env, user, 0);
     updating = await requestRedraw(env).catch(() => false) || pics.length > 0;
   }
-  const { teams } = await targetTeams(env, user, arg);
+  const { mine, teams } = await targetTeams(env, user, arg);
+  if (arg && teams.length === 1 && mine.some((m) => m.fotmob === teams[0].fotmob)) {
+    // one of the user's own teams: its league's picture, as long as it's current
+    const d = await fotmobTeam(teams[0].fotmob, true).catch(() => null);
+    const t = d && leagueTables(d).find((x) => x.rows.some((r) => r.id === teams[0].fotmob));
+    const pics = await storedImages(env, `table:${user.chat_id}:%`);
+    const pic = t && pics.find((p) => p.key === `table:${user.chat_id}:${t.key}`);
+    if (pic && pic.sig === tableSig(t.key, t.rows)) return sendPicture(env, user.chat_id, pic, `🏆 <b>${esc(pic.title)}</b>`);
+    updating = await requestRedraw(env).catch(() => false) || Boolean(pic);
+  }
   const seen = new Set();
   for (const t of teams) {
     const tbl = leagueTable(await fotmobTeam(t.fotmob, true), t.fotmob);
