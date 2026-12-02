@@ -336,9 +336,10 @@ async function clearOld(env, now = Date.now()) {
 
 // ------------------------------------------------- starting GitHub runs ----
 // Hourly at :05. A run is started only if some user is in their delivery
-// period (an hour before their window ends, until 5 hours after) and one of
-// their teams has a match in that window that they haven't fully had yet
+// period (from 1h45 after their window opens, until 5 hours after it closes) and
+// one of their teams has a finished match in that window that they haven't fully had yet
 // (report, plus the video or YouTube link). Most hours nothing is started.
+const FINISH_AFTER = 105 * 60e3; // a match can't be over sooner after kickoff
 const VIDEO_WAIT = 8 * 3600e3; // as in bot.py: how long after kickoff a video may still be on its way
 
 async function maybeStartRun(env, now = Date.now(), dispatch = true) {
@@ -352,13 +353,14 @@ async function maybeStartRun(env, now = Date.now(), dispatch = true) {
     for (const back of [0, 1]) { // today and, for late windows, yesterday
       const day = startOfDay(now, u.tz) - back * DAY;
       const start = day + toMin(u.window_start) * 60e3, end = day + toMin(u.window_end) * 60e3;
-      if (!(end - 3600e3 <= now && now < end + 5 * 3600e3)) continue;
+      if (!(start + FINISH_AFTER <= now && now < end + 5 * 3600e3)) continue;
       for (const id of teams) {
         const d = await fotmobTeam(id).catch(() => null);
         if (!d) { pending.push(`${u.chat_id}: FotMob unreachable for ${id}`); continue; }
         for (const f of fixtures(d)) {
           const ko = Date.parse(f.status?.utcTime);
           if (f.status?.cancelled || !(start <= ko && ko < end)) continue;
+          if (!f.status?.finished && now - ko < 4 * 3600e3) continue; // still playing: nothing to send yet
           const st = state[matchKey(ko, f.id)] || {};
           const got = st.chats?.[u.chat_id] || {};
           // a video may still come after the report and link: keep checking until it's sent

@@ -28,7 +28,7 @@ Commands like `/next`, `/last` and `/table` answer at any time; `/next` and `/ta
 | `bot.py`, `render.py` | GitHub Actions (free) | Draws the cards and the `/next` and `/table` pictures, fetches and shrinks the video, sends everything |
 | `settings.json` | This repo | Shared settings (below) |
 
-The Worker checks every hour. It starts the workflow only when someone is in their delivery time (an hour before their window ends, until 5 hours after) and one of their matches still lacks the report or the video/link. Days without a match use no GitHub minutes at all. Each match is built once; the video is uploaded to Telegram once and sent to every other follower by its Telegram file id, so more friends cost almost nothing.
+The Worker checks every hour. It starts the workflow only when someone is in their delivery time (as soon as a match in their window has finished, until 5 hours after the window ends) and one of their matches still lacks the report or the video/link. Days without a match use no GitHub minutes at all. Each match is built once; the video is uploaded to Telegram once and sent to every other follower by its Telegram file id, so more friends cost almost nothing.
 
 | Data | Gives | Notes |
 |---|---|---|

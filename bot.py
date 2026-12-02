@@ -955,7 +955,7 @@ def youtube_text(found):
 # The Cloudflare Worker (BOT_API_URL + BOT_API_KEY) keeps the approved users,
 # each with their own teams, time zone and window.
 BOT_API = os.getenv("BOT_API_URL", "").rstrip("/")
-DELIVER_FROM = timedelta(hours=1)  # start sending this long before the window ends (07:00 for 08:00)
+FINISH_AFTER = timedelta(minutes=105)  # a match can't be over sooner after kickoff: send as soon as it finishes
 DELIVER_FOR = timedelta(hours=5)   # and keep checking for late videos this long after
 
 
@@ -991,14 +991,14 @@ def in_window(u, kickoff):
 def due(u, kickoff, now):
     """Is now u's delivery time for a match that kicked off at `kickoff`?"""
     _, end = window(u, kickoff.astimezone(u["zone"]).date())
-    return end - DELIVER_FROM <= now < end + DELIVER_FOR
+    return kickoff + FINISH_AFTER <= now < end + DELIVER_FOR
 
 
 def delivering(u, now):
     """Is u in a delivery period today or (for late windows) yesterday?"""
     today = now.astimezone(u["zone"]).date()
-    return any(end - DELIVER_FROM <= now < end + DELIVER_FOR
-               for _, end in (window(u, today), window(u, today - timedelta(days=1))))
+    return any(start + FINISH_AFTER <= now < end + DELIVER_FOR
+               for start, end in (window(u, today), window(u, today - timedelta(days=1))))
 
 
 # ------------------------------------------------ /next and /table images ----
