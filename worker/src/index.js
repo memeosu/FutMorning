@@ -31,7 +31,11 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS images (key TEXT PRIMARY KEY, id TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', pos INTEGER NOT NULL DEFAULT 0, png BLOB NOT NULL, t INTEGER NOT NULL)`,
 ];
 // columns added after the first release (a duplicate column error means it's already there)
-const MIGRATIONS = ["ALTER TABLE follows ADD COLUMN pos INTEGER", "ALTER TABLE images ADD COLUMN sig TEXT"];
+const MIGRATIONS = [
+  "ALTER TABLE follows ADD COLUMN pos INTEGER",
+  "ALTER TABLE images ADD COLUMN sig TEXT",
+  "ALTER TABLE users ADD COLUMN onboard TEXT", // step waiting for typed text: team / tz (":s" = a single choice, not the full set-up)
+];
 
 let schemaReady = false;
 async function ensureSchema(env) {
@@ -279,10 +283,7 @@ async function decide(env, q, action, chat) {
   if (action === "approve") {
     if (user.status !== "active") {
       await env.DB.prepare("UPDATE users SET status = 'active' WHERE chat_id = ?").bind(chat).run();
-      await send(env, chat,
-        "✅ You're in!\n\nStart with <code>/follow Real Madrid</code> (any team). " +
-          `Your time zone is set to ${esc(user.tz)}: change it with <code>/timezone London</code> if you're elsewhere.\n\n` +
-          help(user));
+      await startOnboarding(env, { ...user, status: "active" }, "✅ You're in!\n\n");
     }
     return done(`✅ Approved <b>${esc(user.name)}</b>`);
   }
@@ -424,6 +425,8 @@ async function handleUpdate(update, env) {
         await showTable(env, user, Number(arg), q.message.message_id, (q.data.split(":")[2] || "").split(".").filter(Boolean).map(Number));
       } else if (action === "st" && active) {
         note = await settingsAction(env, user, q.data.split(":").slice(1), q.message.message_id);
+      } else if (action === "ob" && active) {
+        note = await onboardAction(env, user, q.data.split(":").slice(1), q);
       } else if (action === "clr" && active) {
         note = await clearAction(env, user, arg, q.message.message_id);
       } else if (action === "pick" && active) {
@@ -453,11 +456,18 @@ async function handleUpdate(update, env) {
     if (user?.status === "declined") return;
     return tg(env, "sendMessage", { chat_id: chat, text: "Send /start to ask for access." });
   }
-  if (!m) return send(env, chat, "Send /help to see the commands.");
+  if (!m) {
+    if (user.onboard) return onboardText(env, user, msg.text.trim()).catch((e) => send(env, chat, `⚠️ ${esc(e.message)}`));
+    return send(env, chat, "Send /help to see the commands.");
+  }
+  if (user.onboard) { // a command ends any step waiting for text
+    await env.DB.prepare("UPDATE users SET onboard = NULL WHERE chat_id = ?").bind(chat).run();
+    user.onboard = null;
+  }
 
   try {
     const handler = {
-      start: () => send(env, chat, help(user)),
+      start: async () => ((await getFollows(env, chat)).length ? send(env, chat, help(user)) : startOnboarding(env, user)),
       help: () => send(env, chat, help(user)),
       next: () => cmdNext(env, user, arg),
       last: () => cmdLast(env, user, arg),
@@ -480,6 +490,170 @@ async function handleUpdate(update, env) {
     console.log(cmd, "failed", e.stack || e);
     await send(env, chat, `⚠️ /${cmd} failed: ${esc(e.message)}`);
   }
+}
+
+// ----------------------------------------------------------- onboarding ----
+// New users choose teams, time zone and window with buttons (callback data "ob:<step>[:arg][:s]").
+// ":s" marks a single choice (/follow or /timezone without text): confirm and stop, no further steps.
+// users.onboard holds the step waiting for typed text ("team", "tz", with ":s" for a single choice).
+const POPULAR = [
+  ["Real Madrid", 8633, "Real Madrid", "LaLiga"], ["Barcelona", 8634, "Barcelona", "LaLiga"],
+  ["Arsenal", 9825, "Arsenal", "Premier League"], ["Liverpool", 8650, "Liverpool", "Premier League"],
+  ["Man City", 8456, "Manchester City", "Premier League"], ["Man Utd", 10260, "Manchester United", "Premier League"],
+  ["Chelsea", 8455, "Chelsea", "Premier League"], ["Bayern", 9823, "Bayern München", "Bundesliga"],
+  ["PSG", 9847, "Paris Saint-Germain", "Ligue 1"], ["Inter", 8636, "Inter", "Serie A"],
+];
+const ZONES = [
+  ["Singapore", "Asia/Singapore"], ["London", "Europe/London"], ["New York", "America/New_York"], ["Los Angeles", "America/Los_Angeles"],
+  ["Sydney", "Australia/Sydney"], ["Kuala Lumpur", "Asia/Kuala_Lumpur"], ["Madrid", "Europe/Madrid"], ["Dubai", "Asia/Dubai"],
+];
+
+const setOnboard = (env, user, value) => {
+  user.onboard = value;
+  return env.DB.prepare("UPDATE users SET onboard = ? WHERE chat_id = ?").bind(value, user.chat_id).run();
+};
+
+async function editStep(env, user, messageId, view) {
+  await tg(env, "editMessageText", { chat_id: user.chat_id, message_id: messageId, text: view.text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: view.reply_markup })
+    .catch((e) => { if (!/not modified/i.test(e.message)) throw e; });
+}
+
+const startOnboarding = async (env, user, greeting = "") => {
+  const v = await teamStep(env, user, false, greeting);
+  return send(env, user.chat_id, v.text, { reply_markup: v.reply_markup });
+};
+
+async function teamStep(env, user, solo = false, greeting = "") {
+  const mine = new Set((await getFollows(env, user.chat_id)).map((t) => t.fotmob));
+  const s = solo ? ":s" : "";
+  const rows = chunk(POPULAR.map(([label, id]) => ({ text: (mine.has(id) ? "✓ " : "") + label, callback_data: `ob:t:${id}${s}` })), 2);
+  rows.push([{ text: "🔎 Another team", callback_data: `ob:find${s}` }]);
+  return { text: `${greeting}⚽ Which team do you follow?`, reply_markup: { inline_keyboard: rows } };
+}
+
+function tzStep(user, solo = true) {
+  const now = new Date(), s = solo ? ":s" : "";
+  const rows = chunk(ZONES.map(([city, tz]) => ({
+    text: `${tz === user.tz ? "✓ " : ""}${city} · ${fmtTime(now, tz)}`, callback_data: `ob:tz:${tz}${s}`,
+  })), 2);
+  rows.push([{ text: "🔎 Other city", callback_data: `ob:tzfind${s}` }]);
+  const here = ZONES.some(([, tz]) => tz === user.tz) ? "" : `\nNow: <b>${esc(user.tz)}</b> (${fmtTime(now, user.tz)}).`;
+  return { text: `🕐 Where are you? Reports arrive in your morning.${here}`, reply_markup: { inline_keyboard: rows } };
+}
+
+function windowStep() {
+  const rows = WINDOWS.map((w, i) => [{ text: w.replace("-", "–") + (w === "01:00-08:00" ? " (recommended)" : ""), callback_data: `ob:w:${i}` }]);
+  return { text: "🌅 Which matches should land in your morning report? (kickoff times, your time)", reply_markup: { inline_keyboard: rows } };
+}
+
+async function doneStep(env, user) {
+  const teams = (await getFollows(env, user.chat_id)).map((t) => esc(t.name));
+  const text = [
+    "🎉 <b>You're all set!</b>",
+    "",
+    `⚽ Teams: ${teams.join(", ") || "none yet (add one with /follow Real Madrid)"}`,
+    `🕐 Time zone: ${esc(user.tz)} (now ${fmtTime(new Date(), user.tz)})`,
+    `🌅 Window: kickoffs ${user.window_start}–${user.window_end}, sent by ${user.window_end}`,
+    "",
+    "Each morning, for the matches in your window:",
+    "• the match card",
+    "• lineups with player ratings",
+    "• the highlights video, or a link where there's no video",
+    "• a digest if there were 2 or more matches",
+    "",
+    "Handy: /next /last /table /report",
+    "Change anything later with /settings.",
+  ].join("\n");
+  return { text };
+}
+
+const afterFollow = (text, solo) => ({
+  text,
+  reply_markup: solo ? undefined : { inline_keyboard: [[
+    { text: "➕ Add another team", callback_data: "ob:more" },
+    { text: "Next →", callback_data: "ob:next" },
+  ]] },
+});
+
+async function onboardAction(env, user, [step, arg, flag], q) {
+  const messageId = q.message.message_id;
+  const solo = (step === "t" || step === "tz" ? flag : arg) === "s";
+  const s = solo ? ":s" : "";
+  const edit = (v) => editStep(env, user, messageId, v);
+  if (step === "t") {
+    const id = Number(arg);
+    let found = POPULAR.find((p) => p[1] === id);
+    if (found) found = { id, name: found[2], leagueName: found[3] };
+    else { // candidate from a typed search: the button text is "Name · League"
+      const label = (q.message.reply_markup?.inline_keyboard || []).flat().find((b) => b.callback_data === q.data)?.text;
+      const [name, leagueName] = (label || "").split(" · ");
+      if (!name) return "That button is out of date.";
+      found = { id, name, leagueName };
+    }
+    const r = await followTeam(env, user, found);
+    await setOnboard(env, user, null);
+    if (solo) await edit({ text: r.state === "ok" ? `${r.text}\n${HIGHLIGHTS}` : r.text });
+    else await edit(afterFollow(r.state === "ok" ? `✅ Following <b>${esc(found.name)}</b>.` : r.text, false));
+    return r.state === "ok" ? "" : r.text.replace(/<[^>]+>/g, "");
+  }
+  if (step === "find") {
+    await setOnboard(env, user, "team" + s);
+    await edit({ text: "🔎 Type the team's name", reply_markup: { inline_keyboard: [[{ text: "↩️ Back", callback_data: `ob:back${s}` }]] } });
+  } else if (step === "back" || step === "more") {
+    await setOnboard(env, user, null);
+    await edit(await teamStep(env, user, solo));
+  } else if (step === "next") {
+    await setOnboard(env, user, null);
+    await edit(tzStep(user, false));
+  } else if (step === "tzfind") {
+    await setOnboard(env, user, "tz" + s);
+    await edit({ text: "🔎 Type your city, e.g. Tokyo or Berlin", reply_markup: { inline_keyboard: [[{ text: "↩️ Back", callback_data: `ob:tzback${s}` }]] } });
+  } else if (step === "tzback") {
+    await setOnboard(env, user, null);
+    await edit(tzStep(user, solo));
+  } else if (step === "tz") {
+    if (!validTz(arg)) return "Unknown time zone.";
+    await setOnboard(env, user, null);
+    await setTimezone(env, user, arg);
+    await edit(solo ? { text: tzDone(user) } : windowStep());
+  } else if (step === "w") {
+    const w = WINDOWS[Number(arg)];
+    if (!w) return "";
+    const [start, end] = w.split("-");
+    await setWindow(env, user, start, end);
+    await edit(await doneStep(env, user));
+  }
+  return "";
+}
+
+const tzDone = (user) => `🕐 Time zone set to <b>${esc(user.tz)}</b> (now ${fmtTime(new Date(), user.tz)}).\nReports for kickoffs ${user.window_start}–${user.window_end} your time arrive by ${user.window_end}.`;
+
+// Plain text while a step is waiting for it.
+async function onboardText(env, user, text) {
+  const [step, flag] = user.onboard.split(":");
+  const solo = flag === "s", s = solo ? ":s" : "";
+  const term = text.slice(0, 60);
+  const back = (cb) => [[{ text: "↩️ Back", callback_data: cb }]];
+  if (step === "team") {
+    const found = await searchTeams(term, 3);
+    if (!found.length) {
+      return send(env, user.chat_id, `Couldn't find a team called "${esc(term)}". Type another name.`, { reply_markup: { inline_keyboard: back(`ob:back${s}`) } });
+    }
+    const rows = found.map((t) => [{ text: `${t.name}${t.leagueName ? ` · ${t.leagueName}` : ""}`, callback_data: `ob:t:${t.id}${s}` }]);
+    return send(env, user.chat_id, "Which one?", { reply_markup: { inline_keyboard: [...rows, ...back(`ob:back${s}`)] } });
+  }
+  if (step === "tz") {
+    const tz = findTimezone(term);
+    if (!tz) {
+      return send(env, user.chat_id, `I don't know "${esc(term)}". Try a big city near you, or a zone like Europe/London.`, { reply_markup: { inline_keyboard: back(`ob:tzback${s}`) } });
+    }
+    await setOnboard(env, user, null);
+    await setTimezone(env, user, tz);
+    if (solo) return send(env, user.chat_id, tzDone(user));
+    const v = windowStep();
+    return send(env, user.chat_id, `🕐 Time zone: <b>${esc(tz)}</b> (now ${fmtTime(new Date(), tz)}).\n\n${v.text}`, { reply_markup: v.reply_markup });
+  }
+  await setOnboard(env, user, null);
 }
 
 // ------------------------------------------------- pictures (drawn by bot.py) ----
@@ -687,9 +861,7 @@ async function settingsAction(env, user, [what, arg, confirm], messageId) {
     const m = (arg || "").match(/^(\d{2})(\d{2})-(\d{2})(\d{2})$/);
     if (!m) return "";
     const start = `${m[1]}:${m[2]}`, end = `${m[3]}:${m[4]}`;
-    await env.DB.prepare("UPDATE users SET window_start = ?, window_end = ? WHERE chat_id = ?").bind(start, end, user.chat_id).run();
-    Object.assign(user, { window_start: start, window_end: end });
-    await dropImages(env, user.chat_id);
+    await setWindow(env, user, start, end);
     note = `Morning window ${start}–${end}`;
   }
   const v = await settingsView(env, user);
@@ -918,28 +1090,42 @@ async function cmdTeams(env, user) {
       `🌅 Matches kicking off ${user.window_start}–${user.window_end}, sent by ${user.window_end}`);
 }
 
-async function cmdFollow(env, user, arg) {
-  if (!arg) return send(env, user.chat_id, "Which team? e.g. <code>/follow Liverpool</code>");
-  const mine = await getFollows(env, user.chat_id);
-  const lim = limits(env);
-  if (!isOwner(env, user.chat_id) && mine.length >= lim.teams) {
-    return send(env, user.chat_id, `You can follow up to ${lim.teams} teams. /unfollow one first.`);
-  }
-  const found = await searchTeam(arg);
-  if (!found) return send(env, user.chat_id, `Couldn't find a team called "${esc(arg)}".`);
-  const fotmob = Number(found.id);
-  if (mine.some((t) => t.fotmob === fotmob)) return send(env, user.chat_id, `Already following <b>${esc(found.name)}</b>.`);
+const HIGHLIGHTS = "🎬 Highlights: a video in the chat where one is available, otherwise a link to the official highlights on YouTube.";
 
+// The one way to follow a team: limit and duplicate checks, then the insert.
+async function teamLimit(env, user) {
+  const lim = limits(env);
+  if (isOwner(env, user.chat_id) || (await getFollows(env, user.chat_id)).length < lim.teams) return "";
+  return `You can follow up to ${lim.teams} teams. /unfollow one first.`;
+}
+
+async function followTeam(env, user, found) {
+  const limit = await teamLimit(env, user);
+  if (limit) return { state: "limit", text: limit };
+  const fotmob = Number(found.id);
+  if ((await getFollows(env, user.chat_id)).some((t) => t.fotmob === fotmob)) {
+    return { state: "dup", text: `Already following <b>${esc(found.name)}</b>.` };
+  }
   const espn = await espnTeamId(found.name, found.leagueName).catch(() => null);
   // reuse a YouTube channel someone else already set for this team
   const other = await env.DB.prepare("SELECT youtube FROM follows WHERE fotmob = ? AND youtube != '[]' LIMIT 1").bind(fotmob).first();
   await env.DB.prepare("INSERT INTO follows (chat_id, fotmob, name, espn, youtube) VALUES (?, ?, ?, ?, ?)")
     .bind(user.chat_id, fotmob, found.name, espn, other?.youtube || "[]").run();
   await dropImages(env, user.chat_id);
-  await send(env, user.chat_id,
-    `✅ Now following <b>${esc(found.name)}</b> (${esc(found.leagueName || "")}).\n` +
-      "🎬 Highlights: the video from ESPN where it has the rights (LaLiga yes, Premier League no), " +
-      "otherwise a YouTube link from the club's or the league's official channel.");
+  return { state: "ok", text: `✅ Now following <b>${esc(found.name)}</b>${found.leagueName ? ` (${esc(found.leagueName)})` : ""}.` };
+}
+
+async function cmdFollow(env, user, arg) {
+  if (!arg) {
+    const v = await teamStep(env, user, true);
+    return send(env, user.chat_id, v.text, { reply_markup: v.reply_markup });
+  }
+  const limit = await teamLimit(env, user);
+  if (limit) return send(env, user.chat_id, limit);
+  const found = await searchTeam(arg);
+  if (!found) return send(env, user.chat_id, `Couldn't find a team called "${esc(arg)}".`);
+  const r = await followTeam(env, user, found);
+  await send(env, user.chat_id, r.state === "ok" ? `${r.text}\n${HIGHLIGHTS}` : r.text);
 }
 
 async function cmdUnfollow(env, user, arg) {
@@ -953,13 +1139,25 @@ async function cmdUnfollow(env, user, arg) {
 
 async function cmdTimezone(env, user, arg) {
   if (!arg) {
-    return send(env, user.chat_id, `Your time zone: <b>${esc(user.tz)}</b> (now ${fmtTime(new Date(), user.tz)}).\nChange it with a city, e.g. <code>/timezone London</code> or <code>/timezone America/New_York</code>.`);
+    const v = tzStep(user);
+    return send(env, user.chat_id, v.text, { reply_markup: v.reply_markup });
   }
   const tz = findTimezone(arg);
   if (!tz) return send(env, user.chat_id, `I don't know "${esc(arg)}". Try a big city near you, e.g. <code>/timezone London</code>.`);
-  await env.DB.prepare("UPDATE users SET tz = ? WHERE chat_id = ?").bind(tz, user.chat_id).run();
-  await dropImages(env, user.chat_id);
+  await setTimezone(env, user, tz);
   await send(env, user.chat_id, `🕐 Time zone set to <b>${esc(tz)}</b> (now ${fmtTime(new Date(), tz)}).\nReports for kickoffs ${user.window_start}–${user.window_end} your time arrive by ${user.window_end}.`);
+}
+
+async function setTimezone(env, user, tz) {
+  await env.DB.prepare("UPDATE users SET tz = ? WHERE chat_id = ?").bind(tz, user.chat_id).run();
+  user.tz = tz;
+  await dropImages(env, user.chat_id);
+}
+
+async function setWindow(env, user, start, end) {
+  await env.DB.prepare("UPDATE users SET window_start = ?, window_end = ? WHERE chat_id = ?").bind(start, end, user.chat_id).run();
+  Object.assign(user, { window_start: start, window_end: end });
+  await dropImages(env, user.chat_id);
 }
 
 async function cmdWindow(env, user, arg) {
@@ -972,8 +1170,7 @@ async function cmdWindow(env, user, arg) {
   if (Number(m[1]) > 23 || Number(m[3]) > 23 || Number(m[2]) > 59 || Number(m[4]) > 59 || toMin(end) - toMin(start) < 60) {
     return send(env, user.chat_id, "The window must be at least an hour within one day, e.g. <code>/window 01:00-08:00</code>.");
   }
-  await env.DB.prepare("UPDATE users SET window_start = ?, window_end = ? WHERE chat_id = ?").bind(start, end, user.chat_id).run();
-  await dropImages(env, user.chat_id);
+  await setWindow(env, user, start, end);
   await send(env, user.chat_id, `🌅 You'll get matches kicking off <b>${start}–${end}</b> (${esc(user.tz)}), sent by ${end}.`);
 }
 
@@ -1093,6 +1290,15 @@ async function searchTeam(term) {
   // the best match FotMob gives, preferring men's senior teams
   const plain = teams.filter((s) => !/\((W)\)|U\d\d|\bII\b|\bB$/.test(s.name));
   return plain[0] || teams[0] || null;
+}
+
+// Up to n different teams for a typed name, men's senior teams first.
+async function searchTeams(term, n = 3) {
+  const groups = await fetchJson(`${FOTMOB}/search/suggest?term=${encodeURIComponent(term)}`);
+  const teams = groups.flatMap((g) => g.suggestions || []).filter((s) => s.type === "team")
+    .filter((s, i, all) => all.findIndex((x) => x.id === s.id) === i);
+  const plain = teams.filter((s) => !/\((W)\)|U\d\d|\bII\b|\bB$/.test(s.name));
+  return [...plain, ...teams.filter((s) => !plain.includes(s))].slice(0, n);
 }
 
 function fixtures(d) {

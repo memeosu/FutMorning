@@ -62,8 +62,8 @@ A club with no official channel found is looked up again after 30 days.
 | `/next` | Your next 7 days as a picture (text for `/next Arsenal`), and whether each match is in your morning window |
 | `/last` | Last result with scorers and red cards, plus a **📊 Full card + highlights** button |
 | `/table` | Your league tables as pictures with buttons to switch league (text with your team marked ▶ for `/table Arsenal`) |
-| `/follow Liverpool` / `/unfollow Liverpool` | Your teams (found for you by name) |
-| `/timezone London` | Your time zone (default Singapore) |
+| `/follow Liverpool` / `/unfollow Liverpool` | Your teams (found for you by name; `/follow` alone shows buttons) |
+| `/timezone London` | Your time zone (default Singapore; `/timezone` alone shows buttons) |
 | `/window 01:00-08:00` | Which kickoffs you get each morning; they arrive by the end time |
 | `/settings` | Your teams with ⬆️ (reorder: the first leads your digest and tables) and ✖️ (asks before dropping), morning window presets, and shortcuts to `/next`, `/table` and `/report` |
 | `/clear` | Asks, then deletes the bot's messages and your commands from the last 48 hours (also a 🧹 button in `/settings`). Telegram doesn't let bots delete older messages |
@@ -75,7 +75,7 @@ Following more than one team? `/next`, `/last`, `/table` and `/report` first ask
 
 ## Friends
 
-A friend opens the bot in Telegram and sends `/start`. You get a message with **Approve / Decline** buttons; nobody gets anything until you approve them. A declined person can't ask again; a removed one can. Limits are in `worker/wrangler.toml`:
+A friend opens the bot in Telegram and sends `/start`. You get a message with **Approve / Decline** buttons; nobody gets anything until you approve them. Once approved, they're guided with buttons: pick a team (a few popular clubs or any team by name), their time zone, and which kickoffs land in their morning. A declined person can't ask again; a removed one can. Limits are in `worker/wrangler.toml`:
 
 | Setting | Default | |
 |---|---|---|
