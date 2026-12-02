@@ -830,7 +830,7 @@ async function askTeam(env, user, cmd, question) {
   if (mine.length < 2) return false;
   const buttons = mine.map((t) => ({ text: t.name, callback_data: `pick:${cmd}:${t.fotmob}` }));
   const rows = chunk(buttons, 2);
-  rows.push([{ text: "📋 All teams", callback_data: `pick:${cmd}:all` }]);
+  if (cmd !== "table") rows.push([{ text: "📋 All teams", callback_data: `pick:${cmd}:all` }]); // a table is per team
   await send(env, user.chat_id, question, { reply_markup: { inline_keyboard: rows } });
   return true;
 }
