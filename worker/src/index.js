@@ -691,7 +691,7 @@ async function cmdLast(env, user, arg, all = false) {
       await send(env, user.chat_id, `<b>${esc(t.name)}</b>: no recent match`);
       continue;
     }
-    const details = await fetchJson(`${FOTMOB}/matchDetails?matchId=${fx.id}`).catch(() => null);
+    const details = await fotmobMatch(fx.id).catch(() => null);
     const ko = new Date(fx.status.utcTime);
     const us = fx.home.id === t.fotmob ? fx.home.score : fx.away.score;
     const them = fx.home.id === t.fotmob ? fx.away.score : fx.home.score;
@@ -760,7 +760,7 @@ async function pickAction(env, user, [cmd, value]) {
   const run = { next: cmdNext, last: cmdLast, table: cmdTable }[cmd];
   if (cmd === "report") {
     if (value === "all") return cmdReport(env, user, "", true);
-    const d = await fetchJson(`${FOTMOB}/matchDetails?matchId=${encodeURIComponent(value)}`).catch(() => null);
+    const d = await fotmobMatch(value).catch(() => null);
     const t = d?.header?.teams || [];
     return reportOne(env, user, { id: value, home: { name: t[0]?.name || "?" }, away: { name: t[1]?.name || "?" } });
   }
@@ -776,7 +776,7 @@ async function cmdTable(env, user, arg, all = false) {
   const { teams } = await targetTeams(env, user, arg);
   const seen = new Set();
   for (const t of teams) {
-    const tbl = leagueTable(await fotmobTeam(t.fotmob), t.fotmob);
+    const tbl = leagueTable(await fotmobTeam(t.fotmob, true), t.fotmob);
     if (!tbl) {
       await send(env, user.chat_id, `<b>${esc(t.name)}</b>: no league table`);
       continue;
@@ -899,6 +899,52 @@ async function startReport(env, user, matchId) {
 }
 
 // -------------------------------------------------------------- FotMob ----
+// FotMob's data endpoints started refusing requests (HTTP 401) in December 2026; its
+// pages carry the same data in their __NEXT_DATA__ script.
+const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
+
+async function fotmobPage(path) {
+  const r = await fetch(`https://www.fotmob.com${path}`, { headers: { "user-agent": BROWSER_UA, accept: "text/html" } });
+  if (!r.ok) throw new Error(`www.fotmob.com${path} returned ${r.status}`);
+  return r.text();
+}
+
+// The JSON object or array after "key": (the first one at or after `from`), decoded on its own.
+function jsonAt(text, key, from = 0) {
+  const i = text.indexOf(`"${key}":`, from);
+  if (i < 0) return undefined;
+  const start = i + key.length + 3;
+  if (text[start] !== "{" && text[start] !== "[") return undefined;
+  const re = /[{}[\]"]/g; // jump between brackets and quotes instead of reading every character
+  re.lastIndex = start;
+  let depth = 0;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const ch = m[0];
+    if (ch === '"') { // to the closing quote, skipping escaped ones
+      let end = m.index;
+      for (;;) {
+        end = text.indexOf('"', end + 1);
+        if (end < 0) return undefined;
+        let slashes = 0;
+        while (text[end - 1 - slashes] === "\\") slashes++;
+        if (slashes % 2 === 0) break;
+      }
+      re.lastIndex = end + 1;
+    } else if (ch === "{" || ch === "[") depth++;
+    else if (--depth === 0) return JSON.parse(text.slice(start, m.index + 1));
+  }
+  return undefined;
+}
+
+// Match data: the API, or the header (teams, scores, goals, cards) cut out of the match page.
+async function fotmobMatch(id) {
+  return fetchJson(`${FOTMOB}/matchDetails?matchId=${encodeURIComponent(id)}`).catch(async (e) => {
+    if (!/ 40[13]$/.test(e.message)) throw e;
+    const page = await fotmobPage(`/match/${encodeURIComponent(id)}`);
+    return { header: jsonAt(page, "header", page.indexOf('"pageProps":')) };
+  });
+}
+
 async function fetchJson(url, init = {}) {
   const r = await fetch(url, { ...init, headers: { "user-agent": UA, accept: "application/json", ...(init.headers || {}) } });
   if (!r.ok) throw new Error(`${new URL(url).hostname} returned ${r.status}`);
@@ -906,13 +952,22 @@ async function fetchJson(url, init = {}) {
 }
 
 // Cached for a few minutes, so many people asking costs FotMob one request.
-async function fotmobTeam(id) {
+async function fotmobTeam(id, withTable = false) {
   const url = `${FOTMOB}/teams?id=${id}`;
   const cache = globalThis.caches?.default;
-  const key = new Request(url);
+  const key = new Request(url + (withTable ? "&with=table" : ""));
   const hit = cache && (await cache.match(key));
   if (hit) return hit.json();
-  const data = await fetchJson(url);
+  const data = await fetchJson(url).catch(async (e) => {
+    if (!/ 40[13]$/.test(e.message)) throw e;
+    // the team page: only its fixtures (and tables for /table) are cut out and decoded,
+    // since a Worker gets ~10 ms of CPU and the tables alone are ~270 KB
+    const page = await fotmobPage(`/teams/${id}`);
+    const start = page.indexOf(`"team-${id}":`);
+    if (start < 0) throw new Error("FotMob team page without data");
+    return { fixtures: { allFixtures: jsonAt(page, "allFixtures", start) || {} },
+      table: withTable ? jsonAt(page, "table", start) || [] : [] };
+  });
   if (cache) {
     await cache.put(key, new Response(JSON.stringify(data), { headers: { "content-type": "application/json", "cache-control": "max-age=300" } }));
   }
@@ -1157,4 +1212,4 @@ function until(d) {
 }
 
 // exported for the local test
-export const _test = { cmdNext, cmdLast, cmdTable, cmdReport, pickAction, clearOld, maybeStartRun, maybeRefreshImages, espnTeamId, searchTeam, fillEspnIds, cmdReport, matchKey, findTimezone, shortName, startOfDay, SCHEMA };
+export const _test = { fotmobTeam, fotmobMatch, jsonAt, cmdNext, cmdLast, cmdTable, cmdReport, pickAction, clearOld, maybeStartRun, maybeRefreshImages, espnTeamId, searchTeam, fillEspnIds, cmdReport, matchKey, findTimezone, shortName, startOfDay, SCHEMA };

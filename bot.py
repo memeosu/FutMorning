@@ -78,6 +78,43 @@ def get_json(url, **params):
     return json.loads(http(url, params=params))
 
 
+# FotMob's data endpoints started refusing requests (HTTP 401) in December 2026.
+# Its pages carry the same data in their __NEXT_DATA__ script, so fall back to those.
+FOTMOB_WEB = "https://www.fotmob.com"
+
+
+def fotmob_page(path):
+    page = http(FOTMOB_WEB + path, headers={"User-Agent": BROWSER_UA, "Accept": "text/html"}).decode("utf-8")
+    hit = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', page, re.S)
+    if not hit:
+        raise RuntimeError(f"no page data at {FOTMOB_WEB}{path}")
+    return json.loads(hit.group(1))["props"]["pageProps"]
+
+
+def refused(e):
+    return isinstance(e, RuntimeError) and any(f"HTTP {c} " in str(e) for c in (401, 403))
+
+
+def fotmob_team(fid):
+    """The FotMob team data (details, fixtures, table...), from the API or the team page."""
+    try:
+        return get_json(f"{FOTMOB}/teams", id=fid)
+    except Exception as e:
+        if not refused(e):
+            raise
+    return fotmob_page(f"/teams/{fid}")["fallback"][f"team-{fid}"]
+
+
+def fotmob_match(mid):
+    """The FotMob match data (general, header, content), from the API or the match page."""
+    try:
+        return get_json(f"{FOTMOB}/matchDetails", matchId=mid)
+    except Exception as e:
+        if not refused(e):
+            raise
+    return fotmob_page(f"/match/{mid}")
+
+
 def download(url, path, max_bytes=400 * 1024 * 1024):
     with urlopen(Request(url, headers={"User-Agent": UA}), timeout=120) as r, open(path, "wb") as f:
         total = 0
@@ -130,7 +167,7 @@ FOTMOB_STATS = [
 
 
 def fotmob_fixtures(team):
-    data = get_json(f"{FOTMOB}/teams", id=team["fotmob"])
+    data = fotmob_team(team["fotmob"])
     out = []
     for fx in data["fixtures"]["allFixtures"]["fixtures"]:
         st = fx.get("status") or {}
@@ -974,7 +1011,7 @@ REFRESH_MAX_AGE = timedelta(hours=20)     # the daily refresh run
 
 def team_data(fid, cache):
     if fid not in cache:
-        cache[fid] = get_json(f"{FOTMOB}/teams", id=fid)
+        cache[fid] = fotmob_team(fid)
     return cache[fid]
 
 
@@ -1281,7 +1318,7 @@ def build_match(c, recipients, cfg, state, force):
             print(f"  warning: ESPN summary failed: {e}")
     if c.get("fotmob_id"):
         try:
-            m = from_fotmob(get_json(f"{FOTMOB}/matchDetails", matchId=c["fotmob_id"]), fotmob_ids)
+            m = from_fotmob(fotmob_match(c["fotmob_id"]), fotmob_ids)
         except Exception as e:
             print(f"  warning: FotMob match failed: {e}")
     if m is None and summary is not None:
@@ -1460,7 +1497,7 @@ def main():
             save_state(state)
 
     if args.match:
-        details = get_json(f"{FOTMOB}/matchDetails", matchId=args.match)
+        details = fotmob_match(args.match)
         ko = parse_time(details["general"]["matchTimeUTCDate"])
         matches = [c for c in find_matches(users, ko - SAME_MATCH, ko + SAME_MATCH)
                    if str(c.get("fotmob_id")) == str(args.match)]
