@@ -1085,15 +1085,37 @@ def next_sig(u, cache, now):
 
 def table_sig(key, rows):
     """What a table picture shows: each club's games and points, in order. Must match tableSig()."""
-    return key + "|" + ",".join(f"{val(r.get('id'))}:{val(r.get('played'))}:{val(r.get('pts'))}" for r in rows)
+    return key + "#2|" + ",".join(f"{val(r.get('id'))}:{val(r.get('played'))}:{val(r.get('pts'))}" for r in rows)
+
+
+COMPETITION_GRACE = timedelta(days=14)  # a competition stays this long after a team's last match in it
+
+
+def team_tables(data, fid, now):
+    """[(key, name, league_id, rows, legend)] this club is in: its first (own) table always,
+    then the other competitions only while they're ongoing for it (a match still to play,
+    or one played in the last two weeks). Must match teamTables() in the Worker."""
+    mine = [x for x in league_tables(data) if any(r.get("id") == fid for r in x[3])]
+    fixtures = data.get("fixtures", {}).get("allFixtures", {}).get("fixtures", [])
+
+    def ongoing(league_id):
+        for f in fixtures:
+            st = f.get("status") or {}
+            if str((f.get("tournament") or {}).get("leagueId")) != str(league_id) or st.get("cancelled"):
+                continue
+            if not st.get("finished") or (st.get("utcTime") and now - parse_time(st["utcTime"]) < COMPETITION_GRACE):
+                return True
+        return False
+
+    return [x for i, x in enumerate(mine) if i == 0 or ongoing(x[2])]
 
 
 def user_tables(u, cache):
-    """The user's league tables: each club's own league first (in team order), then the others."""
+    """The user's tables: each club's own league first (in team order), then the other competitions."""
+    now = datetime.now(timezone.utc)
     found, done, out = [], set(), []
     for t in u["teams"]:
-        found.append([x for x in league_tables(team_data(t["fotmob"], cache))
-                      if any(r.get("id") == t["fotmob"] for r in x[3])])
+        found.append(team_tables(team_data(t["fotmob"], cache), t["fotmob"], now))
     for key, name, league_id, rows, legend in [ts[0] for ts in found if ts] + [x for ts in found for x in ts[1:]]:
         if key not in done:
             done.add(key)

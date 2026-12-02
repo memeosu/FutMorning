@@ -824,8 +824,9 @@ def table_image(league, league_id, rows, legend, highlight):
     for i, r in enumerate(rows):
         ry = y + i * ROW
         mine = r.get("id") in highlight
-        if mine:
-            c.rect(P + 6, ry + 4, W - P - 6, ry + ROW - 4, mix(PANEL, col, 0.30), r=12)
+        if mine:  # a followed club: a lit-up row in the league colour, outlined, with a star after its name
+            c.rect(P + 6, ry + 4, W - P - 6, ry + ROW - 4, mix(PANEL, col, 0.42), r=12,
+                   outline=mix(col, TEXT, 0.35), width=2)
         if r.get("qualColor"):
             try:
                 c.rect(P + 8, ry + 14, P + 13, ry + ROW - 14, hex_rgb(r["qualColor"]), r=2)
@@ -838,6 +839,10 @@ def table_image(league, league_id, rows, legend, highlight):
             c.paste(lg, P + 88, ry + ROW / 2, 38)
         nm, nfs = c.fit(r.get("shortName") or r.get("name", ""), 27, weight, 440, 22)
         c.text(P + 122, ry + ROW / 2, nm, nfs, weight, TEXT, "lm")
+        if mine:
+            sx, sy = P + 122 + c.textlen(nm, nfs, weight) + 22, ry + ROW / 2
+            c.polygon([(sx + math.sin(a * math.pi / 5) * (11 if a % 2 == 0 else 4.6),
+                        sy - math.cos(a * math.pi / 5) * (11 if a % 2 == 0 else 4.6)) for a in range(10)], (255, 200, 61))
         gd = r.get("goalConDiff", 0)
         vals = {"P": r.get("played"), "W": r.get("wins"), "D": r.get("draws"), "L": r.get("losses"),
                 "GD": f"+{gd}" if isinstance(gd, int) and gd > 0 else gd, "Pts": r.get("pts")}

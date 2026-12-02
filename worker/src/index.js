@@ -421,7 +421,7 @@ async function handleUpdate(update, env) {
       } else if (action === "report" && active) {
         note = (await startReport(env, user, arg)).note;
       } else if (action === "tbl" && active) {
-        await showTable(env, user, Number(arg), q.message.message_id);
+        await showTable(env, user, Number(arg), q.message.message_id, (q.data.split(":")[2] || "").split(".").filter(Boolean).map(Number));
       } else if (action === "st" && active) {
         note = await settingsAction(env, user, q.data.split(":").slice(1), q.message.message_id);
       } else if (action === "clr" && active) {
@@ -518,13 +518,26 @@ function leagueTables(d) {
     const subs = x.table ? [[x.leagueName, x.table]] : (x.tables || []).map((t) => [`${x.leagueName} · ${t.leagueName}`, t.table]);
     subs.forEach(([name, table], i) => {
       const rows = table?.all || [];
-      if (rows.length) out.push({ key: String(x.leagueId) + (subs.length > 1 ? `-${i}` : ""), name, rows });
+      if (rows.length) out.push({ key: String(x.leagueId) + (subs.length > 1 ? `-${i}` : ""), name, rows, leagueId: x.leagueId });
     });
   }
   return out;
 }
 
-const tableSig = (key, rows) => key + "|" + rows.map((r) => `${val(r.id)}:${val(r.played)}:${val(r.pts)}`).join(",");
+// The tables a club is in: its own first, then other competitions only while they're
+// ongoing for it (a match still to play, or one in the last two weeks). As team_tables() in bot.py.
+function teamTables(d, teamId, now = Date.now()) {
+  const mine = leagueTables(d).filter((t) => t.rows.some((r) => r.id === teamId));
+  const fx = fixtures(d);
+  const ongoing = (id) => fx.some((f) => {
+    const st = f.status || {};
+    if (String(f.tournament?.leagueId) !== String(id) || st.cancelled) return false;
+    return !st.finished || (st.utcTime && now - Date.parse(st.utcTime) < 14 * 86400e3);
+  });
+  return mine.filter((t, i) => i === 0 || ongoing(t.leagueId));
+}
+
+const tableSig = (key, rows) => key + "#2|" + rows.map((r) => `${val(r.id)}:${val(r.played)}:${val(r.pts)}`).join(",");
 
 // The fingerprints the user's pictures should have now, or null if FotMob can't say.
 async function expectedPictures(env, user, withTables) {
@@ -534,7 +547,7 @@ async function expectedPictures(env, user, withTables) {
   if (!datas) return null;
   const out = { next: nextSig(user, datas), tables: null };
   if (withTables) {
-    const found = follows.map((f, i) => leagueTables(datas[i]).filter((t) => t.rows.some((r) => r.id === f.fotmob)));
+    const found = follows.map((f, i) => teamTables(datas[i], f.fotmob));
     const done = new Set();
     out.tables = [];
     for (const t of [...found.filter((ts) => ts.length).map((ts) => ts[0]), ...found.flatMap((ts) => ts.slice(1))]) {
@@ -578,12 +591,16 @@ async function sendPicture(env, chat, pic, caption, extra = {}) {
 }
 
 // One message for all the user's tables: buttons switch between leagues.
-async function showTable(env, user, index, messageId) {
-  const pics = await storedImages(env, `table:${user.chat_id}:%`);
-  if (!pics.length) return null;
-  const i = Math.min(Math.max(index, 0), pics.length - 1);
-  const buttons = pics.length > 1
-    ? { inline_keyboard: chunk(pics.map((p, j) => ({ text: (j === i ? "• " : "") + p.title, callback_data: `tbl:${j}` })), 2) }
+async function showTable(env, user, index, messageId, subset) {
+  const all = await storedImages(env, `table:${user.chat_id}:%`);
+  // subset: indices of the pictures to offer (one team's tables); default all of them
+  const shown = (subset && subset.length ? subset : all.map((_, j) => j)).filter((j) => all[j]);
+  if (!shown.length) return null;
+  const i = shown.includes(index) ? index : shown[0];
+  const pics = all;
+  const tag = subset && subset.length ? `:${subset.join(".")}` : "";
+  const buttons = shown.length > 1
+    ? { inline_keyboard: chunk(shown.map((j) => ({ text: (j === i ? "• " : "") + all[j].title, callback_data: `tbl:${j}${tag}` })), 2) }
     : undefined;
   const caption = `🏆 <b>${esc(pics[i].title)}</b>`;
   if (messageId) {
@@ -859,32 +876,33 @@ async function cmdTable(env, user, arg, all = false) {
     updating = await requestRedraw(env).catch(() => false) || pics.length > 0;
   }
   const { mine, teams } = await targetTeams(env, user, arg);
-  if (arg && teams.length === 1 && mine.some((m) => m.fotmob === teams[0].fotmob)) {
-    // one of the user's own teams: its league's picture, as long as it's current
-    const d = await fotmobTeam(teams[0].fotmob, true).catch(() => null);
-    const t = d && leagueTables(d).find((x) => x.rows.some((r) => r.id === teams[0].fotmob));
-    const pics = await storedImages(env, `table:${user.chat_id}:%`);
-    const pic = t && pics.find((p) => p.key === `table:${user.chat_id}:${t.key}`);
-    if (pic && pic.sig === tableSig(t.key, t.rows)) return sendPicture(env, user.chat_id, pic, `🏆 <b>${esc(pic.title)}</b>`);
-    updating = await requestRedraw(env).catch(() => false) || Boolean(pic);
-  }
+  const now = Date.now();
   const seen = new Set();
+  const tables = []; // every table of the chosen team(s): own league, then ongoing competitions
   for (const t of teams) {
-    const tbl = leagueTable(await fotmobTeam(t.fotmob, true), t.fotmob);
-    if (!tbl) {
-      await send(env, user.chat_id, `<b>${esc(t.name)}</b>: no league table`);
-      continue;
+    const d = await fotmobTeam(t.fotmob, true);
+    const list = teamTables(d, t.fotmob, now);
+    if (!list.length) await send(env, user.chat_id, `<b>${esc(t.name)}</b>: no league table`);
+    for (const x of list) if (!seen.has(x.key)) { seen.add(x.key); tables.push(x); }
+  }
+  if (arg && teams.length === 1 && mine.some((m) => m.fotmob === teams[0].fotmob) && tables.length) {
+    // one of the user's own teams: its pictures, as long as they're current
+    const pics = await storedImages(env, `table:${user.chat_id}:%`);
+    const idx = tables.map((x) => pics.findIndex((p) => p.key === `table:${user.chat_id}:${x.key}`));
+    if (idx.every((j, n) => j >= 0 && pics[j].sig === tableSig(tables[n].key, tables[n].rows))) {
+      return showTable(env, user, idx[0], undefined, idx);
     }
-    if (seen.has(tbl.league)) continue;
-    seen.add(tbl.league);
-    const ids = new Set(teams.map((x) => x.fotmob));
+    updating = await requestRedraw(env).catch(() => false) || pics.length > 0;
+  }
+  const ids = new Set(teams.map((x) => x.fotmob));
+  for (const tbl of tables) {
     const rows = tbl.rows.map((r) => {
       const mark = ids.has(r.id) ? "▶" : " ";
       const gd = (r.goalConDiff > 0 ? "+" : "") + r.goalConDiff;
       return `${mark}${pad(r.idx, 2)} ${padEnd(shortName(r.name), 13)} ${pad(r.played, 2)} ${pad(gd, 3)} ${pad(r.pts, 3)}`;
     });
     const head = `  #  Team          P  GD Pts`;
-    await send(env, user.chat_id, `🏆 <b>${esc(tbl.league)}</b>\n<pre>${esc([head, ...rows].join("\n"))}</pre>`);
+    await send(env, user.chat_id, `🏆 <b>${esc(tbl.name)}</b>\n<pre>${esc([head, ...rows].join("\n"))}</pre>`);
   }
   if (updating) await send(env, user.chat_id, UPDATING);
 }
@@ -1307,4 +1325,4 @@ function until(d) {
 }
 
 // exported for the local test
-export const _test = { nextSig, tableSig, leagueTables, expectedPictures, fotmobTeam, fotmobMatch, jsonAt, cmdNext, cmdLast, cmdTable, cmdReport, pickAction, clearOld, maybeStartRun, maybeRefreshImages, espnTeamId, searchTeam, fillEspnIds, cmdReport, matchKey, findTimezone, shortName, startOfDay, SCHEMA };
+export const _test = { teamTables, nextSig, tableSig, leagueTables, expectedPictures, fotmobTeam, fotmobMatch, jsonAt, cmdNext, cmdLast, cmdTable, cmdReport, pickAction, clearOld, maybeStartRun, maybeRefreshImages, espnTeamId, searchTeam, fillEspnIds, cmdReport, matchKey, findTimezone, shortName, startOfDay, SCHEMA };
