@@ -31,7 +31,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS images (key TEXT PRIMARY KEY, id TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', pos INTEGER NOT NULL DEFAULT 0, png BLOB NOT NULL, t INTEGER NOT NULL)`,
 ];
 // columns added after the first release (a duplicate column error means it's already there)
-const MIGRATIONS = ["ALTER TABLE follows ADD COLUMN pos INTEGER"];
+const MIGRATIONS = ["ALTER TABLE follows ADD COLUMN pos INTEGER", "ALTER TABLE images ADD COLUMN sig TEXT"];
 
 let schemaReady = false;
 async function ensureSchema(env) {
@@ -141,18 +141,18 @@ export default {
         return Response.json({ ok: true, stored: rows.length });
       }
       if (url.pathname === "/api/images" && request.method === "GET") {
-        const { results } = await env.DB.prepare("SELECT key, t FROM images").all();
-        return Response.json({ images: Object.fromEntries(results.map((r) => [r.key, r.t])) });
+        const { results } = await env.DB.prepare("SELECT key, t, sig, pos FROM images").all();
+        return Response.json({ images: Object.fromEntries(results.map((r) => [r.key, { t: r.t, sig: r.sig, pos: r.pos }])) });
       }
       if (url.pathname === "/api/images" && request.method === "POST") {
-        const { key, title = "", pos = 0, png } = await request.json();
+        const { key, title = "", pos = 0, png, sig = null } = await request.json();
         if (!/^(next:-?\d+|table:-?\d+:[\w-]+)$/.test(key || "") || typeof png !== "string") {
           return new Response("bad image", { status: 400 });
         }
         const bytes = Uint8Array.from(atob(png), (ch) => ch.charCodeAt(0));
         if (bytes.length > 1.8e6) return new Response("image too big", { status: 413 });
-        await env.DB.prepare("INSERT OR REPLACE INTO images (key, id, title, pos, png, t) VALUES (?, ?, ?, ?, ?, ?)")
-          .bind(key, crypto.randomUUID(), String(title).slice(0, 80), Number(pos) || 0, bytes, Date.now()).run();
+        await env.DB.prepare("INSERT OR REPLACE INTO images (key, id, title, pos, png, t, sig) VALUES (?, ?, ?, ?, ?, ?, ?)")
+          .bind(key, crypto.randomUUID(), String(title).slice(0, 80), Number(pos) || 0, bytes, Date.now(), sig ? String(sig).slice(0, 20000) : null).run();
         return Response.json({ ok: true });
       }
       if (url.pathname === "/api/messages" && request.method === "POST") {
@@ -381,19 +381,18 @@ async function maybeStartRun(env, now = Date.now(), dispatch = true) {
 // Someone's /next or /table picture is missing or a day old: a short drawing run,
 // at most every 3 hours (about a minute of GitHub Actions each).
 async function maybeRefreshImages(env, users, follows, now, dispatch) {
-  const { results } = await env.DB.prepare("SELECT key, t FROM images WHERE key LIKE 'next:%'").all();
-  const drawn = Object.fromEntries(results.map((r) => [r.key, r.t]));
-  const stale = users.filter((u) => follows.some((f) => f.chat_id === u.chat_id) && !(drawn[`next:${u.chat_id}`] > now - 20 * 3600e3));
-  if (!stale.length) return false;
-  const last = await env.DB.prepare("SELECT t FROM state WHERE key = '_pictures'").first();
-  if (last && now - last.t < 3 * 3600e3) return false;
-  if (dispatch) {
-    await gh(env, `/actions/workflows/football-report.yml/dispatches`, {
-      method: "POST", body: JSON.stringify({ ref: "main", inputs: { refresh: "true" } }),
-    });
+  // hourly: redraw as soon as anyone's pictures no longer match the live data
+  for (const u of users) {
+    if (!follows.some((f) => f.chat_id === u.chat_id)) continue;
+    const want = await expectedPictures(env, u, true).catch(() => null);
+    if (!want) continue;
+    const next = (await storedImages(env, `next:${u.chat_id}`))[0];
+    const tables = await storedImages(env, `table:${u.chat_id}:%`);
+    if (next?.sig === want.next && tablesMatch(u, tables, want)) continue;
+    console.log("pictures out of date for", u.chat_id);
+    return dispatch ? requestRedraw(env, now) : true;
   }
-  await env.DB.prepare("INSERT OR REPLACE INTO state (key, value, t) VALUES ('_pictures', '{}', ?)").bind(now).run();
-  return true;
+  return false;
 }
 
 // same key bot.py uses: kickoff (UTC) + FotMob match id
@@ -482,13 +481,86 @@ async function handleUpdate(update, env) {
 }
 
 // ------------------------------------------------- pictures (drawn by bot.py) ----
-const IMAGE_FRESH = 36 * 3600e3;
-
-async function freshImages(env, pattern) {
-  const { results } = await env.DB.prepare("SELECT key, id, title, pos, t FROM images WHERE key LIKE ? AND t > ? ORDER BY pos")
-    .bind(pattern, Date.now() - IMAGE_FRESH).all();
+async function storedImages(env, pattern) {
+  const { results } = await env.DB.prepare("SELECT key, id, title, pos, t, sig FROM images WHERE key LIKE ? ORDER BY pos")
+    .bind(pattern).all();
   return results;
 }
+
+// Picture fingerprints: what /next and each table picture show, computed from live FotMob data.
+// They must match next_sig/table_sig in bot.py; a picture is only sent while its fingerprint
+// equals the live one, so a picture never shows outdated data.
+const val = (v) => (v === null || v === undefined ? "" : String(v));
+
+function nextSig(user, datas, now = Date.now()) {
+  const items = new Map();
+  for (const d of datas) {
+    for (const fx of fixtures(d)) {
+      const st = fx.status || {};
+      if (st.finished || st.cancelled || !st.utcTime) continue;
+      const ko = Date.parse(st.utcTime);
+      if (now - 2 * 3600e3 <= ko && ko <= now + 7 * 86400e3) {
+        items.set(String(fx.id), [ko, st.utcTime + (st.matchTimeTbd || st.matchDateTbd ? "?" : "")]);
+      }
+    }
+  }
+  const rows = [...items].sort((a, b) => a[1][0] - b[1][0] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).slice(0, 14);
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: user.tz }).format(new Date(now));
+  return day + "|" + rows.map(([id, v]) => `${id}@${v[1]}`).join(",");
+}
+
+function leagueTables(d) {
+  const out = [];
+  for (const entry of d?.table || []) {
+    const x = entry.data || {};
+    const subs = x.table ? [[x.leagueName, x.table]] : (x.tables || []).map((t) => [`${x.leagueName} · ${t.leagueName}`, t.table]);
+    subs.forEach(([name, table], i) => {
+      const rows = table?.all || [];
+      if (rows.length) out.push({ key: String(x.leagueId) + (subs.length > 1 ? `-${i}` : ""), name, rows });
+    });
+  }
+  return out;
+}
+
+const tableSig = (key, rows) => key + "|" + rows.map((r) => `${val(r.id)}:${val(r.played)}:${val(r.pts)}`).join(",");
+
+// The fingerprints the user's pictures should have now, or null if FotMob can't say.
+async function expectedPictures(env, user, withTables) {
+  const follows = await getFollows(env, user.chat_id);
+  if (!follows.length) return null;
+  const datas = await Promise.all(follows.map((f) => fotmobTeam(f.fotmob, withTables))).catch(() => null);
+  if (!datas) return null;
+  const out = { next: nextSig(user, datas), tables: null };
+  if (withTables) {
+    const found = follows.map((f, i) => leagueTables(datas[i]).filter((t) => t.rows.some((r) => r.id === f.fotmob)));
+    const done = new Set();
+    out.tables = [];
+    for (const t of [...found.filter((ts) => ts.length).map((ts) => ts[0]), ...found.flatMap((ts) => ts.slice(1))]) {
+      if (done.has(t.key)) continue;
+      done.add(t.key);
+      out.tables.push({ key: t.key, sig: tableSig(t.key, t.rows) });
+    }
+  }
+  return out;
+}
+
+function tablesMatch(user, pics, want) {
+  return want.tables.length === pics.length &&
+    want.tables.every((w, i) => pics[i].key === `table:${user.chat_id}:${w.key}` && pics[i].sig === w.sig);
+}
+
+// Start a drawing run for changed pictures (at most one every 5 minutes).
+async function requestRedraw(env, now = Date.now()) {
+  const last = await env.DB.prepare("SELECT t FROM state WHERE key = '_pictures'").first();
+  if (last && now - last.t < 5 * 60e3) return false;
+  await env.DB.prepare("INSERT OR REPLACE INTO state (key, value, t) VALUES ('_pictures', '{}', ?)").bind(now).run();
+  await gh(env, `/actions/workflows/football-report.yml/dispatches`, {
+    method: "POST", body: JSON.stringify({ ref: "main", inputs: { refresh: "true" } }),
+  });
+  return true;
+}
+
+const UPDATING = "🔄 The picture is being updated with the latest data: ask again in a minute or two.";
 
 async function dropImages(env, chat) {
   // the user's teams, zone or window changed: back to text until the next drawing run
@@ -505,7 +577,7 @@ async function sendPicture(env, chat, pic, caption, extra = {}) {
 
 // One message for all the user's tables: buttons switch between leagues.
 async function showTable(env, user, index, messageId) {
-  const pics = await freshImages(env, `table:${user.chat_id}:%`);
+  const pics = await storedImages(env, `table:${user.chat_id}:%`);
   if (!pics.length) return null;
   const i = Math.min(Math.max(index, 0), pics.length - 1);
   const buttons = pics.length > 1
@@ -657,9 +729,14 @@ async function targetTeams(env, user, arg) {
 
 async function cmdNext(env, user, arg, all = false) {
   if (!arg && !all && (await askTeam(env, user, "next", "📅 Next match for which team?"))) return;
+  let updating = false;
   if (!arg) {
-    const pic = (await freshImages(env, `next:${user.chat_id}`))[0];
-    if (pic) return sendPicture(env, user.chat_id, pic, "📅 <b>Coming up</b> · /next Arsenal for one team");
+    const pic = (await storedImages(env, `next:${user.chat_id}`))[0];
+    const want = await expectedPictures(env, user, false);
+    if (pic && (!want || pic.sig === want.next)) { // FotMob down: the picture is the best there is
+      return sendPicture(env, user.chat_id, pic, "📅 <b>Coming up</b> · /next Arsenal for one team");
+    }
+    updating = await requestRedraw(env).catch(() => false) || Boolean(pic);
   }
   const { mine, teams } = await targetTeams(env, user, arg);
   const lines = [];
@@ -679,7 +756,7 @@ async function cmdNext(env, user, arg, all = false) {
         (inWindow ? `\n🌅 Report and highlights by ${user.window_end}` : ""),
     );
   }
-  await send(env, user.chat_id, lines.join("\n\n"));
+  await send(env, user.chat_id, lines.join("\n\n") + (updating ? `\n\n${UPDATING}` : ""));
 }
 
 async function cmdLast(env, user, arg, all = false) {
@@ -772,7 +849,13 @@ async function pickAction(env, user, [cmd, value]) {
 
 async function cmdTable(env, user, arg, all = false) {
   if (!arg && !all && (await askTeam(env, user, "table", "🏆 Table for which team?"))) return;
-  if (!arg && (await freshImages(env, `table:${user.chat_id}:%`)).length) return showTable(env, user, 0);
+  let updating = false;
+  if (!arg) {
+    const pics = await storedImages(env, `table:${user.chat_id}:%`);
+    const want = await expectedPictures(env, user, true);
+    if (pics.length && (!want || tablesMatch(user, pics, want))) return showTable(env, user, 0);
+    updating = await requestRedraw(env).catch(() => false) || pics.length > 0;
+  }
   const { teams } = await targetTeams(env, user, arg);
   const seen = new Set();
   for (const t of teams) {
@@ -792,6 +875,7 @@ async function cmdTable(env, user, arg, all = false) {
     const head = `  #  Team          P  GD Pts`;
     await send(env, user.chat_id, `🏆 <b>${esc(tbl.league)}</b>\n<pre>${esc([head, ...rows].join("\n"))}</pre>`);
   }
+  if (updating) await send(env, user.chat_id, UPDATING);
 }
 
 async function cmdTeams(env, user) {
@@ -1212,4 +1296,4 @@ function until(d) {
 }
 
 // exported for the local test
-export const _test = { fotmobTeam, fotmobMatch, jsonAt, cmdNext, cmdLast, cmdTable, cmdReport, pickAction, clearOld, maybeStartRun, maybeRefreshImages, espnTeamId, searchTeam, fillEspnIds, cmdReport, matchKey, findTimezone, shortName, startOfDay, SCHEMA };
+export const _test = { nextSig, tableSig, leagueTables, expectedPictures, fotmobTeam, fotmobMatch, jsonAt, cmdNext, cmdLast, cmdTable, cmdReport, pickAction, clearOld, maybeStartRun, maybeRefreshImages, espnTeamId, searchTeam, fillEspnIds, cmdReport, matchKey, findTimezone, shortName, startOfDay, SCHEMA };

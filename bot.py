@@ -1005,8 +1005,8 @@ def delivering(u, now):
 # The Worker can't draw (Cloudflare's free plan allows ~10 ms per request), so
 # this run draws each person's week and league tables and stores them in the
 # Worker; /next and /table send them instantly and fall back to text.
-IMAGE_MAX_AGE = timedelta(hours=1)        # after a normal run: tables change after matches
-REFRESH_MAX_AGE = timedelta(hours=20)     # the daily refresh run
+# Each picture is stored with a fingerprint of the data it shows (the Worker computes the
+# same one from live FotMob data and never sends a picture whose fingerprint differs).
 
 
 def team_data(fid, cache):
@@ -1062,73 +1062,105 @@ def week_days(u, cache, cfg, now):
     return list(days.values())
 
 
-def user_images(u, cache, cfg, now):
-    """[(key, title, png)] for this user: the week view, then a table per league in team order."""
+def val(v):
+    return "" if v is None else str(v)
+
+
+def next_sig(u, cache, now):
+    """What /next shows: the user's local date and the next 14 matches of the coming week.
+    Must match nextSig() in the Worker."""
+    items = {}
+    for t in u["teams"]:
+        for fx in team_data(t["fotmob"], cache).get("fixtures", {}).get("allFixtures", {}).get("fixtures", []):
+            st = fx.get("status") or {}
+            if st.get("finished") or st.get("cancelled") or not st.get("utcTime"):
+                continue
+            ko = parse_time(st["utcTime"])
+            if now - timedelta(hours=2) <= ko <= now + timedelta(days=7):
+                tbc = "?" if st.get("matchTimeTbd") or st.get("matchDateTbd") else ""
+                items[str(fx["id"])] = (ko, st["utcTime"] + tbc)
+    rows = sorted(items.items(), key=lambda kv: (kv[1][0], kv[0]))[:14]
+    return now.astimezone(u["zone"]).strftime("%Y-%m-%d") + "|" + ",".join(f"{i}@{v[1]}" for i, v in rows)
+
+
+def table_sig(key, rows):
+    """What a table picture shows: each club's games and points, in order. Must match tableSig()."""
+    return key + "|" + ",".join(f"{val(r.get('id'))}:{val(r.get('played'))}:{val(r.get('pts'))}" for r in rows)
+
+
+def user_tables(u, cache):
+    """The user's league tables: each club's own league first (in team order), then the others."""
+    found, done, out = [], set(), []
+    for t in u["teams"]:
+        found.append([x for x in league_tables(team_data(t["fotmob"], cache))
+                      if any(r.get("id") == t["fotmob"] for r in x[3])])
+    for key, name, league_id, rows, legend in [ts[0] for ts in found if ts] + [x for ts in found for x in ts[1:]]:
+        if key not in done:
+            done.add(key)
+            out.append((key, name, league_id, rows, legend))
+    return out
+
+
+def user_pictures(u, cache, cfg, now):
+    """[(key, title, fingerprint, draw)] for this user; draw() makes the PNG. Raises if any of
+    their teams' data is missing, so a half-empty picture never replaces a good one."""
     import render
     missing = []
-    for t in u["teams"]:  # a half-empty picture is worse than yesterday's: keep the old ones
+    for t in u["teams"]:
         try:
             team_data(t["fotmob"], cache)
         except Exception as e:
             missing.append(f"{t['name']} ({e})")
     if missing:
         raise RuntimeError("no FotMob data for " + ", ".join(missing) + "; keeping the current pictures")
-    out = []
     city = u["tz"].split("/")[-1].replace("_", " ")
-    out.append((f"next:{u['chat_id']}", "Coming up", render.week_image(
+    out = [(f"next:{u['chat_id']}", "Coming up", next_sig(u, cache, now), lambda: render.week_image(
         "Coming up", f"Next 7 days · {city} time", week_days(u, cache, cfg, now),
-        f"Morning report: kickoffs {u['window_start']}–{u['window_end']}, sent by {u['window_end']}")))
-    done, mine, found = set(), {t["fotmob"] for t in u["teams"]}, []
-    for t in u["teams"]:
-        try:
-            tables = [x for x in league_tables(team_data(t["fotmob"], cache))
-                      if any(r.get("id") == t["fotmob"] for r in x[3])]
-        except Exception as e:
-            print(f"  warning: table for {t['name']} failed: {e}")
-            continue
-        found.append(tables)
-    # each club's own league first (in team order), then European and other tables
-    ordered = [ts[0] for ts in found if ts] + [x for ts in found for x in ts[1:]]
-    for key, name, league_id, rows, legend in ordered:
-        if key in done:
-            continue
-        done.add(key)
-        out.append((f"table:{u['chat_id']}:{key}", name, render.table_image(name, league_id, rows, legend, mine)))
+        f"Morning report: kickoffs {u['window_start']}–{u['window_end']}, sent by {u['window_end']}"))]
+    mine = {t["fotmob"] for t in u["teams"]}
+    for key, name, league_id, rows, legend in user_tables(u, cache):
+        out.append((f"table:{u['chat_id']}:{key}", name, table_sig(key, rows),
+                    lambda name=name, league_id=league_id, rows=rows, legend=legend:
+                    render.table_image(name, league_id, rows, legend, mine)))
     return out
 
 
-def refresh_images(users, cfg, max_age, dry):
+def refresh_images(users, cfg, dry):
+    """Redraw every picture whose data changed since it was drawn (or that's missing)."""
     try:
         have = {} if dry else api("/api/images")["images"]
     except Exception as e:  # an older Worker without images: nothing to do
         print(f"warning: couldn't list images: {e}")
         return
     now = datetime.now(timezone.utc)
-    cutoff = (now - max_age).timestamp() * 1000
     cache = {}
     for u in users:
         if not u["teams"]:
             continue
-        if not dry and have.get(f"next:{u['chat_id']}", 0) > cutoff:
-            continue  # this user's pictures are fresh
         try:
-            images = user_images(u, cache, cfg, now)
+            pictures = user_pictures(u, cache, cfg, now)
         except Exception as e:
-            print(f"  warning: couldn't draw pictures for {u['chat_id']}: {type(e).__name__}: {e}")
+            print(f"  warning: pictures for {u['chat_id']}: {type(e).__name__}: {e}")
             continue
-        for pos, (key, title, png) in enumerate(images):
+        drawn = 0
+        for pos, (key, title, sig, draw) in enumerate(pictures):
+            old = have.get(key)
+            if not dry and isinstance(old, dict) and old.get("sig") == sig and old.get("pos") == pos:
+                continue  # still shows exactly the current data
+            png = draw()
+            drawn += 1
             if dry:
                 Path("preview").mkdir(exist_ok=True)
                 path = Path("preview") / (key.replace(":", "-") + ".png")
                 path.write_bytes(png)
-                print(f"[dry run] picture {key}: {path} ({len(png) // 1024} KB)")
+                print(f"[dry run] picture {key}: {path} ({len(png) // 1024} KB) sig {sig[:60]}")
                 continue
             try:
-                api("/api/images", {"key": key, "title": title, "pos": pos,
+                api("/api/images", {"key": key, "title": title, "pos": pos, "sig": sig,
                                     "png": base64.b64encode(png).decode("ascii")})
             except Exception as e:
                 print(f"  warning: couldn't store picture {key}: {e}")
-        print(f"pictures -> {u['chat_id']}: {len(images)}")
+        print(f"pictures -> {u['chat_id']}: {drawn} redrawn, {len(pictures) - drawn} unchanged")
 
 
 # ----------------------------------------------------------------- main ----
@@ -1480,7 +1512,7 @@ def main():
                                     "whatever its kickoff time (the Telegram /report command)")
     ap.add_argument("--chat", help="only this chat id")
     ap.add_argument("--refresh-images", action="store_true",
-                    help="only redraw the /next and /table pictures that are a day old or missing")
+                    help="only redraw the /next and /table pictures whose data changed")
     args = ap.parse_args()
     testing = bool(args.date)
     now = datetime.now(timezone.utc)
@@ -1495,7 +1527,7 @@ def main():
         if not users:
             raise RuntimeError(f"chat {only} isn't an approved user")
     if args.refresh_images:
-        refresh_images(users, cfg, REFRESH_MAX_AGE, args.dry_run)
+        refresh_images(users, cfg, args.dry_run)
         return
     state = {} if testing else load_state()
     load_channels()
@@ -1578,7 +1610,7 @@ def main():
             save_channels()
             if not testing:  # results are in: redraw the tables and weeks that changed
                 try:
-                    refresh_images(users, cfg, IMAGE_MAX_AGE, False)
+                    refresh_images(users, cfg, False)
                 except Exception as e:
                     print(f"warning: pictures failed: {type(e).__name__}: {e}")
     if errors:
