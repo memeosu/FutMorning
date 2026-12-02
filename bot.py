@@ -1085,7 +1085,7 @@ def next_sig(u, cache, now):
 
 def table_sig(key, rows):
     """What a table picture shows: each club's games and points, in order. Must match tableSig()."""
-    return key + "#2|" + ",".join(f"{val(r.get('id'))}:{val(r.get('played'))}:{val(r.get('pts'))}" for r in rows)
+    return key + "#3|" + ",".join(f"{val(r.get('id'))}:{val(r.get('played'))}:{val(r.get('pts'))}" for r in rows)
 
 
 COMPETITION_GRACE = timedelta(days=14)  # a competition stays this long after a team's last match in it

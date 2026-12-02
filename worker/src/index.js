@@ -537,7 +537,7 @@ function teamTables(d, teamId, now = Date.now()) {
   return mine.filter((t, i) => i === 0 || ongoing(t.leagueId));
 }
 
-const tableSig = (key, rows) => key + "#2|" + rows.map((r) => `${val(r.id)}:${val(r.played)}:${val(r.pts)}`).join(",");
+const tableSig = (key, rows) => key + "#3|" + rows.map((r) => `${val(r.id)}:${val(r.played)}:${val(r.pts)}`).join(",");
 
 // The fingerprints the user's pictures should have now, or null if FotMob can't say.
 async function expectedPictures(env, user, withTables) {

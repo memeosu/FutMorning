@@ -212,8 +212,10 @@ class Canvas:
         self.circle(cx, cy, size / 2, fill=(238, 240, 244))
         self.paste(im, cx, cy, size * 0.68)
 
-    def png(self, height):
+    def png(self, height, small=False):
         im = self.img.crop((0, 0, W * S, int(height * S))).resize((W, int(height)), Image.LANCZOS)
+        if small:  # 256 colours: a third of the size, which the Worker (10 ms CPU) can serve for sure
+            im = im.quantize(256, method=Image.MEDIANCUT, dither=Image.NONE)
         buf = io.BytesIO()
         im.save(buf, "PNG", optimize=True)
         return buf.getvalue()
@@ -795,7 +797,7 @@ def week_image(title, subtitle, days, window_note):
             c.text(x + nw / 2, ry + 116, note, 21, "SemiBold", lighten(ncol, 0.25) if r.get("morning") else MUTED, "mm")
         y = top + len(d["rows"]) * ROW + 24
     c.text(cx, y + 30, window_note, 24, "Medium", FAINT, "mm")
-    return c.png(y + 64)
+    return c.png(y + 64, small=True)
 
 
 def table_image(league, league_id, rows, legend, highlight):
@@ -863,7 +865,7 @@ def table_image(league, league_id, rows, legend, highlight):
         c.circle(x + 8, y + 22, 8, fill=lc)
         c.text(x + 24, y + 22, label, 22, "Medium", MUTED, "lm")
         x += w + 60
-    return c.png(y + (60 if legend else 10))
+    return c.png(y + (60 if legend else 10), small=True)
 
 
 def render_all(m, raw, tz):
