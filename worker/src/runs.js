@@ -4,6 +4,7 @@ import { isOwner, limits } from "./db.js";
 import { delivered } from "./deliveries.js";
 import { UA, fixtures, fotmobTeam } from "./fotmob.js";
 import { expectedPictures, storedImages, tablesMatch } from "./pictures.js";
+import { tally } from "./usage.js";
 import { DAY, startOfDay, toMin } from "./util.js";
 
 // Hourly at :05. A run is started only if some user is in their delivery
@@ -109,6 +110,7 @@ export async function startReport(env, user, matchId) {
 // branch can be tried on the staging bot before it's merged. Production sends what it always has.
 export function dispatchRun(env, inputs = {}) {
   const target = env.DEPLOY_ENV === "staging" ? { target: "staging" } : {};
+  tally("github_runs");
   return gh(env, "/actions/workflows/football-report.yml/dispatches", {
     method: "POST", body: JSON.stringify({ ref: env.GITHUB_REF || "main", inputs: { ...inputs, ...target } }),
   });

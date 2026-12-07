@@ -8,7 +8,7 @@ from html import escape
 from .config import BOT_API, HIGHLIGHT_WAIT, SAME_MATCH, VIDEO_WAIT, load_config
 from .delivery import build_match, card_order, deliver, send_digest
 from .fotmob import fotmob_match
-from .highlights import load_channels, save_channels
+from .highlights import load_channels, save_channels, save_usage
 from .ledger import Ledger
 from .matches import find_matches
 from .pictures import refresh_images
@@ -121,6 +121,7 @@ def main():
         if not args.dry_run:
             save_messages()
             save_channels()
+            save_usage()
             if not testing:  # results are in: redraw the tables and weeks that changed
                 try:
                     refresh_images(users, cfg, False)

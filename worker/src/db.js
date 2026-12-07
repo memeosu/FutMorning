@@ -37,6 +37,16 @@ export const MIGRATIONS = [
         WHERE s.key NOT LIKE '\\_%' ESCAPE '\\' AND json_valid(s.value)`,
     ],
   },
+  // the admin page: daily usage counters, sign-in links and sessions; per-chat message
+  // counts for the rate limit; when each user last sent something
+  {
+    id: 6, name: "admin", sql: [
+      "CREATE TABLE IF NOT EXISTS usage (day TEXT NOT NULL, key TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, key))",
+      "CREATE TABLE IF NOT EXISTS admin_sessions (id TEXT PRIMARY KEY, kind TEXT NOT NULL, expires INTEGER NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS rate (chat_id TEXT PRIMARY KEY, minute INTEGER NOT NULL, n INTEGER NOT NULL)",
+      "ALTER TABLE users ADD COLUMN last_seen INTEGER",
+    ],
+  },
 ];
 
 const DONE_ALREADY = /duplicate column|already exists/i;
@@ -66,6 +76,8 @@ export const limits = (env) => ({
   users: num(env.MAX_USERS, 10),
   teams: num(env.MAX_TEAMS, 5),
   reports: num(env.MAX_REPORTS, 5),
+  signupsPerDay: num(env.MAX_SIGNUPS_DAY, 5), // open sign-up: more than this a day wait for the owner
+  perMinute: num(env.MAX_PER_MINUTE, 20),     // messages and button presses per person per minute
 });
 
 export const isOwner = (env, chat) => String(chat) === String(env.TELEGRAM_CHAT_ID);

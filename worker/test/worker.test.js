@@ -70,7 +70,7 @@ test("a stranger asks to join, the owner approves, onboarding starts", async () 
   assert.equal((await env.DB.prepare("SELECT status FROM users WHERE chat_id = '42'").first()).status, "pending");
   const ask = net.telegram("sendMessage").find((m) => String(m.chat_id) === OWNER);
   assert.match(ask.text, /wants to use the bot/);
-  assert.deepEqual(ask.reply_markup.inline_keyboard[0].map((b) => b.callback_data), ["approve:42", "decline:42"]);
+  assert.deepEqual(ask.reply_markup.inline_keyboard[0].map((b) => b.callback_data), ["approve:42", "decline:42", "ban:42"]);
 
   await update(button(OWNER, "approve:42"));
   assert.equal((await env.DB.prepare("SELECT status FROM users WHERE chat_id = '42'").first()).status, "active");

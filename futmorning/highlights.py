@@ -72,8 +72,12 @@ _new_channels = {}                  # found this run, saved to the Worker at the
 _lookups = {"left": MAX_LOOKUPS}
 
 
+_units = {"n": 0}  # YouTube Data API quota used this run (10,000 a day free), shown on the admin page
+
+
 def yt_api(path, **params):
     # the key goes in a header, so it never shows up in a URL or an error message
+    _units["n"] += 100 if path == "search" else 1
     return json.loads(http(f"{YT_API}/{path}", params=params, headers={"X-goog-api-key": YT_KEY}))
 
 
@@ -92,6 +96,17 @@ def save_channels():
         _new_channels.clear()
     except Exception as e:
         print(f"warning: couldn't save YouTube channels: {e}")
+
+
+def save_usage():
+    """Tell the Worker how much YouTube quota this run used."""
+    if not _units["n"] or not BOT_API:
+        return
+    try:
+        api("/api/usage", {"youtube_units": _units["n"]})
+        _units["n"] = 0
+    except Exception as e:
+        print(f"warning: couldn't save usage: {e}")
 
 
 def remember_channel(key, ids):

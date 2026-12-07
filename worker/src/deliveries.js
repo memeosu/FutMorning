@@ -13,9 +13,10 @@
 
 import { alertOwner } from "./alerts.js";
 import { rememberMany } from "./telegram.js";
+import { tally } from "./usage.js";
 
 export const KINDS = ["report", "link", "video"];
-const DONE = ["sent", "sending", "queued"];
+const DONE = ["sent", "sending", "queued", "dismissed"]; // dismissed: the owner gave up on it
 
 // "20261129T2000-4002" -> the kickoff in ms (bot.py's match key)
 export function keyKickoff(key) {
@@ -91,6 +92,7 @@ export async function deliveriesApi(request, env, url) {
       `ON CONFLICT (match_key, chat_id, kind, item) DO UPDATE SET status = 'queued', error = NULL, t = excluded.t${cond}`,
     ).bind(s.match, s.chat, s.kind, s.item, keyKickoff(s.match), now))));
     await env.DELIVERIES.sendBatch(jobs.map((j) => ({ body: j, contentType: "json" })));
+    tally("queue_ops", jobs.length); // each message written
     return Response.json({ queued: jobs.length });
   }
   return new Response("not found", { status: 404 });
@@ -137,6 +139,7 @@ export async function sendJob(env, job, now = Date.now()) {
       const sent = [];
       for (const call of s.calls) {
         const result = await tgCall(env, call.method, call.body);
+        tally("telegram");
         for (const m of Array.isArray(result) ? result : [result]) {
           if (m?.message_id) sent.push({ chat_id: job.chat, message_id: m.message_id, t: now });
         }
@@ -153,6 +156,7 @@ export async function sendJob(env, job, now = Date.now()) {
 }
 
 export async function consumeDeliveries(batch, env) {
+  tally("queue_ops", 2 * batch.messages.length); // each message read, then deleted or retried
   for (const msg of batch.messages) {
     let res;
     try {
@@ -177,6 +181,7 @@ export async function consumeDeliveries(batch, env) {
 
 // Jobs that failed every try: leave them for the next run, and tell the owner.
 export async function consumeDeadLetters(batch, env) {
+  tally("queue_ops", 3 * batch.messages.length);
   for (const msg of batch.messages) {
     const job = msg.body;
     for (const s of job.steps || []) {

@@ -1,11 +1,13 @@
 // Each Telegram update: commands, button presses and typed answers.
 
-import { cmdFollow, cmdLast, cmdNext, cmdReport, cmdTable, cmdTeams, cmdTimezone, cmdUnfollow, cmdUsers, cmdWindow, decide, join, pickAction } from "./commands.js";
+import { adminLink } from "./admin.js";
+import { cmdFollow, cmdLast, cmdNext, cmdReport, cmdTable, cmdTeams, cmdTimezone, cmdUnfollow, cmdUsers, cmdWindow, decide, pickAction } from "./commands.js";
 import { ensureOwner, getFollows, getUser, isOwner } from "./db.js";
 import { onboardAction, onboardText, startOnboarding } from "./onboarding.js";
 import { showTable } from "./pictures.js";
 import { startReport } from "./runs.js";
 import { CLEAR_CONFIRM, clearAction, cmdSettings, settingsAction } from "./settings.js";
+import { join, overLimit } from "./signup.js";
 import { remember, send, tg } from "./telegram.js";
 import { esc } from "./util.js";
 
@@ -34,14 +36,20 @@ export async function handleUpdate(update, env) {
   if (!chat || (update.message && update.message.chat.type !== "private")) return; // private chats only
   if (isOwner(env, chat)) await ensureOwner(env);
   const user = await getUser(env, chat);
+  if (user?.status === "banned") return; // ignored entirely
+  if (await overLimit(env, chat, !!update.callback_query)) {
+    if (update.callback_query) await tg(env, "answerCallbackQuery", { callback_query_id: update.callback_query.id, text: "Slow down a little" }).catch(() => {});
+    return;
+  }
   const active = user?.status === "active";
+  if (active) await env.DB.prepare("UPDATE users SET last_seen = ? WHERE chat_id = ?").bind(Date.now(), chat).run();
 
   if (update.callback_query) {
     const q = update.callback_query;
     const [action, arg] = (q.data || "").split(":");
     let note = "";
     try {
-      if (["approve", "decline", "remove"].includes(action) && isOwner(env, chat)) {
+      if (["approve", "decline", "remove", "ban"].includes(action) && isOwner(env, chat)) {
         await decide(env, q, action, arg);
       } else if (action === "report" && active) {
         note = (await startReport(env, user, arg)).note;
@@ -106,8 +114,11 @@ export async function handleUpdate(update, env) {
       window: () => cmdWindow(env, user, arg),
       report: () => cmdReport(env, user, arg),
       users: () => (isOwner(env, chat) ? cmdUsers(env) : null),
+      admin: () => (isOwner(env, chat) ? adminLink(env) : null),
     }[cmd];
-    if (!handler) return send(env, chat, "I don't know that one. Send /help to see the commands.");
+    if (!handler || (["users", "admin"].includes(cmd) && !isOwner(env, chat))) { // owner-only commands stay hidden
+      return send(env, chat, "I don't know that one. Send /help to see the commands.");
+    }
     await tg(env, "sendChatAction", { chat_id: chat, action: "typing" });
     await handler();
   } catch (e) {

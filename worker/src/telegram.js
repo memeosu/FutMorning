@@ -18,7 +18,7 @@ export const COMMANDS = [
   ["help", "What the bot can do"],
 ];
 
-export const OWNER_COMMANDS = [...COMMANDS, ["users", "Who uses the bot"]];
+export const OWNER_COMMANDS = [...COMMANDS, ["users", "Who uses the bot"], ["admin", "Admin page: users, failed messages, quotas"]];
 
 export async function tg(env, method, body) {
   const r = await fetch(`${env.TELEGRAM_API || "https://api.telegram.org"}/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {

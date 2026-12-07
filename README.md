@@ -77,15 +77,39 @@ Following more than one team? `/next`, `/last`, `/table` and `/report` first ask
 
 ## Friends
 
-A friend opens the bot in Telegram and sends `/start`. You get a message with **Approve / Decline** buttons; nobody gets anything until you approve them. Once approved, they're guided with buttons: pick a team (a few popular clubs or any team by name), their time zone, and which kickoffs land in their morning. A declined person can't ask again; a removed one can. Limits are in `worker/wrangler.toml`:
+A friend opens the bot in Telegram and sends `/start`. What happens next depends on the sign-up mode, which you switch on the [admin page](#admin-page):
+
+- **Open**: they're in straight away, up to `MAX_SIGNUPS_DAY` a day. You get a message saying who joined, with **Remove** and **Ban** buttons. Anyone past the day's limit waits for you as below.
+- **Approval**: you get a message with **Approve / Decline / Ban** buttons; nobody gets anything until you approve them.
+- **Closed**: nobody new can join.
+
+Once in, they're guided with buttons: pick a team (a few popular clubs or any team by name), their time zone, and which kickoffs land in their morning. A declined person can't ask again; a removed one can; a banned one is ignored completely.
+
+To stop abuse, whatever the mode: bot accounts are ignored, each person can send at most `MAX_PER_MINUTE` messages or button presses a minute (they're told once to slow down), and anyone who hasn't picked a team 3 days after joining is removed, so drive-by sign-ups don't hold places. Requests you never answered expire after 14 days. Limits are in `worker/wrangler.toml`:
 
 | Setting | Default | |
 |---|---|---|
 | `MAX_USERS` | 10 | People in total, you included. Waiting requests count; once full, new people are told it's full |
+| `MAX_SIGNUPS_DAY` | 3 | Open sign-ups a day; more wait for you |
+| `MAX_PER_MINUTE` | 20 | Messages and button presses per person per minute (none for you) |
 | `MAX_TEAMS` | 5 | Teams per friend (no limit for you) |
 | `MAX_REPORTS` | 5 | `/report` requests per friend per day, so nobody can use up the free GitHub minutes |
+| `SIGNUP` | `open` | The sign-up mode until you change it on the admin page (`open`, `approval` or `closed`) |
 
 Change a number, then run `npx wrangler deploy` in `worker/`.
+
+## Admin page
+
+Send `/admin` to the bot. It answers with a button that opens `https://<your worker>/admin` and signs that browser in for 7 days; the button works once, for 10 minutes, and only your chat gets one. No password to keep.
+
+| Section | Shows | You can |
+|---|---|---|
+| Top | Places used, people waiting, today's open sign-ups, the delivery queue's depth and oldest job, what was sent and what failed in the last 3 days | |
+| Sign-up | The mode | Switch between open, approval and closed |
+| Users | Everyone: status, teams, time zone and window, when they joined and were last seen, `/report` use today | Approve, decline, remove, ban, unban |
+| Deliveries | Messages that failed (with Telegram's error) or got stuck when a run died mid-send | Dismiss one, or send a stuck one again |
+| Quotas | Today and the last 7 days: YouTube API units (10,000 a day free), Cloudflare Queues operations (10,000 a day free), FotMob requests, queued Telegram messages, GitHub runs, sign-ups; and GitHub's API limit left this hour | |
+| Report runs | The last 5 GitHub runs, with links to their logs | Start a run now |
 
 ## settings.json
 
@@ -127,7 +151,7 @@ Nothing fails silently; you hear about it in two places:
 
 An expired GitHub token, for example, shows up within the hour as "the hourly check for reports to send failed … GitHub … 401".
 
-To look closer, the Worker keeps every log line and error for 3 days (free): Cloudflare dashboard → Workers → football-report-bot → **Logs**, or `npx wrangler tail` in `worker/` to watch live. Query strings are left out of the logs, so the `/setup?key=` secret isn't stored. The report runs' logs are under Actions on GitHub.
+For an overview (failed messages, the queue, quotas), open the [admin page](#admin-page). To look closer, the Worker keeps every log line and error for 3 days (free): Cloudflare dashboard → Workers → football-report-bot → **Logs**, or `npx wrangler tail` in `worker/` to watch live. Query strings are left out of the logs, so the `/setup?key=` secret isn't stored. The report runs' logs are under Actions on GitHub.
 
 ## Development
 

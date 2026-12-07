@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 from .store import api
 
-DONE = ("sent", "sending", "queued")  # nothing more to do for these
+DONE = ("sent", "sending", "queued", "dismissed")  # nothing more to do for these
 
 
 class Ledger:

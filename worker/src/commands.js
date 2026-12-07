@@ -1,65 +1,19 @@
 // The commands: /next, /last, /table, /report, /follow, /timezone, /window, /users, and joining.
 
-import { countUsers, getFollows, getUser, isOwner, limits } from "./db.js";
+import { getFollows, isOwner, limits } from "./db.js";
 import { espnTeamId } from "./espn.js";
 import { fotmobMatch, fotmobTeam, goalLines, lastFixture, nextFixture, searchTeam } from "./fotmob.js";
-import { startOnboarding, teamStep, tzStep } from "./onboarding.js";
+import { teamStep, tzStep } from "./onboarding.js";
 import { UPDATING, dropImages, expectedPictures, sendPicture, showTable, storedImages, tableSig, tablesMatch, teamTables } from "./pictures.js";
 import { requestRedraw, startReport } from "./runs.js";
+import { applyDecision } from "./signup.js";
 import { send, tg } from "./telegram.js";
 import { chunk, esc, findTimezone, fmtDate, fmtTime, kickoffInWindow, pad, padEnd, sameName, shortName, toMin, until } from "./util.js";
 
-export function displayName(from) {
-  const n = [from?.first_name, from?.last_name].filter(Boolean).join(" ") || "Someone";
-  return from?.username ? `${n} (@${from.username})` : n;
-}
-
-export async function join(env, chat, from) {
-  const user = await getUser(env, chat);
-  if (user?.status === "pending") return send(env, chat, "⏳ Still waiting for the owner to approve you.");
-  if (user?.status === "declined") return send(env, chat, "Sorry, this bot isn't open to new users.");
-  const lim = limits(env);
-  if ((await countUsers(env)) >= lim.users) {
-    return send(env, chat, "Sorry, the bot is full right now. Ask the owner to make room.");
-  }
-  const name = displayName(from);
-  await env.DB.prepare("INSERT OR REPLACE INTO users (chat_id, name, status, created) VALUES (?, ?, 'pending', ?)")
-    .bind(String(chat), name, Date.now()).run();
-  await send(env, chat, "👋 Hi! I've asked the owner to let you in. You'll get a message here once you're approved.");
-  const used = await countUsers(env);
-  await send(env, env.TELEGRAM_CHAT_ID, `🙋 <b>${esc(name)}</b> wants to use the bot (${used}/${lim.users} places, counting them).`, {
-    reply_markup: { inline_keyboard: [[
-      { text: "✅ Approve", callback_data: `approve:${chat}` },
-      { text: "❌ Decline", callback_data: `decline:${chat}` },
-    ]] },
-  });
-}
-
+// The owner's ✅ / ❌ / 🗑 / 🚫 buttons: do it, and turn the message into what happened.
 export async function decide(env, q, action, chat) {
-  const user = await getUser(env, chat);
-  const done = (text) => tg(env, "editMessageText", {
-    chat_id: q.message.chat.id, message_id: q.message.message_id, text, parse_mode: "HTML",
-  }).catch(() => {});
-  if (!user) return done("That request is gone.");
-  if (action === "approve") {
-    if (user.status !== "active") {
-      await env.DB.prepare("UPDATE users SET status = 'active' WHERE chat_id = ?").bind(chat).run();
-      await startOnboarding(env, { ...user, status: "active" }, "✅ You're in!\n\n");
-    }
-    return done(`✅ Approved <b>${esc(user.name)}</b>`);
-  }
-  if (action === "decline") {
-    await env.DB.prepare("UPDATE users SET status = 'declined' WHERE chat_id = ?").bind(chat).run();
-    await send(env, chat, "Sorry, the owner didn't approve access.").catch(() => {});
-    return done(`❌ Declined <b>${esc(user.name)}</b>`);
-  }
-  if (action === "remove") {
-    await env.DB.batch([
-      env.DB.prepare("DELETE FROM users WHERE chat_id = ?").bind(chat),
-      env.DB.prepare("DELETE FROM follows WHERE chat_id = ?").bind(chat),
-    ]);
-    return done(`🗑 Removed <b>${esc(user.name)}</b>. They can ask again with /start.`);
-  }
+  const text = await applyDecision(env, action, chat);
+  await tg(env, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, text, parse_mode: "HTML" }).catch(() => {});
 }
 
 // Teams to answer about: the one named in the command, or all of the user's teams.
@@ -342,6 +296,7 @@ export async function cmdUsers(env) {
     const who = isOwner(env, u.chat_id) ? "you" : esc(u.name);
     return `• <b>${who}</b>${u.status === "pending" ? " ⏳ waiting" : ""}: ${esc(teams)} · ${esc(u.tz)}`;
   });
+  lines.push("", "Everything else (bans, failed messages, quotas): /admin");
   const buttons = results.filter((u) => !isOwner(env, u.chat_id))
     .map((u) => [{ text: `🗑 Remove ${u.name}`.slice(0, 60), callback_data: `remove:${u.chat_id}` }]);
   await send(env, env.TELEGRAM_CHAT_ID, `<b>Users</b> (${results.length}/${lim.users})\n${lines.join("\n")}`,

@@ -3,6 +3,7 @@
 // FotMob's data endpoints started refusing requests (HTTP 401) in December 2026; its
 // pages carry the same data in their __NEXT_DATA__ script.
 
+import { tally } from "./usage.js";
 import { esc } from "./util.js";
 
 export const FOTMOB = "https://www.fotmob.com/api/data";
@@ -14,6 +15,7 @@ export const UA = "football-report/2.0";
 export const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 
 export async function fotmobPage(path) {
+  tally("fotmob");
   const r = await fetch(`https://www.fotmob.com${path}`, { headers: { "user-agent": BROWSER_UA, accept: "text/html" } });
   if (!r.ok) throw new Error(`www.fotmob.com${path} returned ${r.status}`);
   return r.text();
@@ -56,6 +58,7 @@ export async function fotmobMatch(id) {
 }
 
 export async function fetchJson(url, init = {}) {
+  if (url.includes("fotmob.com")) tally("fotmob");
   const r = await fetch(url, { ...init, headers: { "user-agent": UA, accept: "application/json", ...(init.headers || {}) } });
   if (!r.ok) throw new Error(`${new URL(url).hostname} returned ${r.status}`);
   return r.json();

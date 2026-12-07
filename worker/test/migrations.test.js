@@ -14,7 +14,7 @@ test("migrations are numbered 1, 2, 3... with nothing skipped", () => {
 test("a new database gets every table and column", async () => {
   const env = makeEnv();
   await ensureSchema(env);
-  assert.deepEqual(env.DB.tables(), ["channels", "deliveries", "follows", "images", "messages", "schema_migrations", "state", "users"]);
+  assert.deepEqual(env.DB.tables(), ["admin_sessions", "channels", "deliveries", "follows", "images", "messages", "rate", "schema_migrations", "state", "usage", "users"]);
   assert.ok(env.DB.columns("follows").includes("pos"));
   assert.ok(env.DB.columns("images").includes("sig"));
   assert.ok(env.DB.columns("users").includes("onboard"));
