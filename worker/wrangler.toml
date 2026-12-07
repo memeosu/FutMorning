@@ -49,4 +49,4 @@ MAX_REPORTS = "20"
 [[env.staging.d1_databases]]
 binding = "DB"
 database_name = "football-report-staging"
-database_id = "00000000-0000-0000-0000-000000000000"   # from: npx wrangler d1 create football-report-staging
+database_id = "971dc120-90f8-428e-9243-24bcbfb26e92"
