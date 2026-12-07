@@ -13,6 +13,12 @@ MAX_USERS = "10"     # people who can use the bot, you included (waiting request
 MAX_TEAMS = "5"      # teams per person (no limit for you)
 MAX_REPORTS = "5"    # /report requests per person per day (no limit for you)
 
+# Logs: every console.log and error, kept 3 days on the free plan (200,000 a day).
+# Cloudflare dashboard -> Workers -> football-report-bot -> Logs, or: npx wrangler tail
+[observability]
+enabled = true
+redact_query_string = true   # /setup?key=... carries the webhook secret
+
 # users, their teams and message ids (setup.ps1 fills in the id)
 [[d1_databases]]
 binding = "DB"
@@ -27,6 +33,10 @@ name = "football-report-bot-staging"
 
 [env.staging.triggers]
 crons = ["5 * * * *", "55 * * * *"]
+
+[env.staging.observability]
+enabled = true
+redact_query_string = true
 
 [env.staging.vars]
 GITHUB_REPO = "memeosu/FutMorning"

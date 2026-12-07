@@ -36,7 +36,7 @@ def test_video_sources_get_the_bot_module(tmp_path):
 
 
 def test_entry_point_runs(tmp_path):
-    """python bot.py starts, and stops with a clear error without the Worker set up."""
+    """python bot.py starts, and fails with a clear error without the Worker set up."""
     import os
     import subprocess
     import sys
@@ -44,5 +44,5 @@ def test_entry_point_runs(tmp_path):
     env = {k: v for k, v in os.environ.items() if k not in ("BOT_API_URL", "TELEGRAM_BOT_TOKEN")}
     r = subprocess.run([sys.executable, "bot.py", "--dry-run"], cwd=Path(bot.__file__).parent, capture_output=True,
                        text=True, env=env)
-    assert r.returncode == 0  # as before: the error goes to stderr and the owner's chat, and the run ends green
+    assert r.returncode == 1  # the run shows as failed on GitHub; the owner's chat gets the error too
     assert "BOT_API_URL isn't set" in r.stderr

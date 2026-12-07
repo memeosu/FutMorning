@@ -68,7 +68,7 @@ export function makeEnv(overrides = {}) {
 }
 
 // Replaces globalThis.fetch. teams: {fotmobId: team page data}.
-export function fakeFetch({ teams = {} } = {}) {
+export function fakeFetch({ teams = {}, github = 204 } = {}) {
   const calls = [];
   let n = 0;
   globalThis.fetch = async (input, init = {}) => {
@@ -80,7 +80,7 @@ export function fakeFetch({ teams = {} } = {}) {
       n++;
       return Response.json({ ok: true, result: tg[1] === "sendMessage" || tg[1] === "sendPhoto" ? { message_id: n, chat: { id: body.chat_id } } : true });
     }
-    if (url.startsWith("https://api.github.com/")) return new Response(null, { status: 204 });
+    if (url.startsWith("https://api.github.com/")) return new Response(github === 204 ? null : "{}", { status: github });
     const team = url.match(/^https:\/\/www\.fotmob\.com\/api\/data\/teams\?id=(\d+)/);
     if (team && teams[team[1]]) return Response.json(teams[team[1]]);
     return new Response("not found", { status: 404 });

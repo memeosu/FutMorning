@@ -114,6 +114,19 @@ To test without waiting for a match: Actions → "Football report" → Run workf
 
 When the GitHub token expires, `/report` replies with a "GitHub … 401" error: make a new one and run `npx wrangler secret put GITHUB_TOKEN` in `worker/`.
 
+## Monitoring
+
+Nothing fails silently; you hear about it in two places:
+
+| Something breaks in | You get |
+|---|---|
+| A report run (GitHub Actions) | A ⚠️ message in your chat with the error, and the run fails (red) on GitHub, which emails you |
+| The Worker: the hourly check, the clean-up, or a Telegram update | A ⚠️ message in your chat with the error, at most once every 6 hours for the same problem |
+
+An expired GitHub token, for example, shows up within the hour as "the hourly check for reports to send failed … GitHub … 401".
+
+To look closer, the Worker keeps every log line and error for 3 days (free): Cloudflare dashboard → Workers → football-report-bot → **Logs**, or `npx wrangler tail` in `worker/` to watch live. Query strings are left out of the logs, so the `/setup?key=` secret isn't stored. The report runs' logs are under Actions on GitHub.
+
 ## Development
 
 ```

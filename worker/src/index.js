@@ -15,6 +15,7 @@
 // The GitHub token only needs Actions read/write: it starts the workflow.
 // D1:      DB
 
+import { alertOwner } from "./alerts.js";
 import { cmdLast, cmdNext, cmdReport, cmdTable, pickAction } from "./commands.js";
 import { MIGRATIONS, SCHEMA, apiUsers, ensureSchema } from "./db.js";
 import { espnTeamId, fillEspnIds } from "./espn.js";
@@ -41,7 +42,7 @@ export default {
         return new Response("forbidden", { status: 403 });
       }
       const update = await request.json();
-      ctx.waitUntil(handleUpdate(update, env).catch((e) => console.log("update failed", e.stack || e)));
+      ctx.waitUntil(handleUpdate(update, env).catch((e) => alertOwner(env, "a Telegram update", e)));
       return new Response("ok");
     }
     if (url.pathname.startsWith("/api/")) {
@@ -108,9 +109,9 @@ export default {
   async scheduled(event, env, ctx) {
     await ensureSchema(env);
     const job = event.cron === "5 * * * *" ? maybeStartRun(env) : clearOld(env).then(() => fillEspnIds(env)).then(() => updateCommands(env));
-    ctx.waitUntil(job.catch((e) => console.log(event.cron, "failed", e.stack || e)));
+    ctx.waitUntil(job.catch((e) => alertOwner(env, event.cron === "5 * * * *" ? "the hourly check for reports to send" : "the hourly clean-up", e)));
   },
 };
 
 // exported for the local test
-export const _test = { teamTables, nextSig, tableSig, leagueTables, expectedPictures, fotmobTeam, fotmobMatch, jsonAt, cmdNext, cmdLast, cmdTable, cmdReport, pickAction, clearOld, maybeStartRun, maybeRefreshImages, espnTeamId, searchTeam, fillEspnIds, matchKey, findTimezone, shortName, startOfDay, SCHEMA, MIGRATIONS, ensureSchema };
+export const _test = { teamTables, nextSig, tableSig, leagueTables, expectedPictures, fotmobTeam, fotmobMatch, jsonAt, cmdNext, cmdLast, cmdTable, cmdReport, pickAction, clearOld, maybeStartRun, maybeRefreshImages, espnTeamId, searchTeam, fillEspnIds, matchKey, findTimezone, shortName, startOfDay, SCHEMA, MIGRATIONS, ensureSchema, alertOwner };

@@ -132,7 +132,8 @@ def main():
 
 
 def run():
-    """main(), and if it fails, a ⚠️ message to the owner, so the bot never fails silently."""
+    """main(), and if it fails, a ⚠️ message to the owner and a failed (red) GitHub run,
+    which GitHub emails about: the bot never fails silently."""
     try:
         main()
     except Exception as e:
@@ -145,3 +146,4 @@ def run():
                 save_messages()  # so the alert is cleared tomorrow too
             except Exception:
                 pass
+        sys.exit(1)
