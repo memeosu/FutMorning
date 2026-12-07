@@ -45,7 +45,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - run: pip install --quiet pillow   # draws the match card and lineups images
+      - run: pip install --quiet -r requirements.txt   # Pillow, which draws the cards and pictures
 
       - name: Video sources
         env:

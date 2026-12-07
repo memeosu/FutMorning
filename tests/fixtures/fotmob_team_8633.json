@@ -1,0 +1,319 @@
+{
+ "fixtures": {
+  "allFixtures": {
+   "fixtures": [
+    {
+     "id": 4001,
+     "home": {
+      "id": 8633,
+      "name": "Real Madrid",
+      "score": 1
+     },
+     "away": {
+      "id": 1,
+      "name": "Old Cup Opp",
+      "score": 0
+     },
+     "tournament": {
+      "leagueId": 138,
+      "name": "Copa del Rey"
+     },
+     "status": {
+      "utcTime": "2026-11-10T20:00:00.000Z",
+      "finished": true,
+      "cancelled": false,
+      "started": false
+     }
+    },
+    {
+     "id": 4002,
+     "home": {
+      "id": 8633,
+      "name": "Real Madrid",
+      "score": 1
+     },
+     "away": {
+      "id": 8634,
+      "name": "Barcelona",
+      "score": 0
+     },
+     "tournament": {
+      "leagueId": 87,
+      "name": "LaLiga"
+     },
+     "status": {
+      "utcTime": "2026-11-29T20:00:00.000Z",
+      "finished": true,
+      "cancelled": false,
+      "started": false
+     }
+    },
+    {
+     "id": 4003,
+     "home": {
+      "id": 9875,
+      "name": "Juventus",
+      "score": 1
+     },
+     "away": {
+      "id": 8633,
+      "name": "Real Madrid",
+      "score": 0
+     },
+     "tournament": {
+      "leagueId": 42,
+      "name": "Champions League"
+     },
+     "status": {
+      "utcTime": "2026-12-02T20:00:00.000Z",
+      "finished": true,
+      "cancelled": false,
+      "started": false
+     }
+    },
+    {
+     "id": 4004,
+     "home": {
+      "id": 8302,
+      "name": "Girona FC",
+      "score": null
+     },
+     "away": {
+      "id": 8633,
+      "name": "Real Madrid",
+      "score": null
+     },
+     "tournament": {
+      "leagueId": 87,
+      "name": "LaLiga"
+     },
+     "status": {
+      "utcTime": "2026-12-07T11:00:00.000Z",
+      "finished": false,
+      "cancelled": false,
+      "started": false
+     }
+    },
+    {
+     "id": 4005,
+     "home": {
+      "id": 8633,
+      "name": "Real Madrid",
+      "score": null
+     },
+     "away": {
+      "id": 2,
+      "name": "Olympiacos",
+      "score": null
+     },
+     "tournament": {
+      "leagueId": 42,
+      "name": "Champions League"
+     },
+     "status": {
+      "utcTime": "2026-12-09T20:00:00.000Z",
+      "finished": false,
+      "cancelled": false,
+      "started": false
+     }
+    },
+    {
+     "id": 4006,
+     "home": {
+      "id": 9906,
+      "name": "Atlético Madrid",
+      "score": null
+     },
+     "away": {
+      "id": 8633,
+      "name": "Real Madrid",
+      "score": null
+     },
+     "tournament": {
+      "leagueId": 87,
+      "name": "LaLiga"
+     },
+     "status": {
+      "utcTime": "2026-12-13T15:15:00.000Z",
+      "finished": false,
+      "cancelled": false,
+      "started": false,
+      "matchTimeTbd": true
+     }
+    },
+    {
+     "id": 4007,
+     "home": {
+      "id": 8633,
+      "name": "Real Madrid",
+      "score": null
+     },
+     "away": {
+      "id": 3,
+      "name": "Sevilla",
+      "score": null
+     },
+     "tournament": {
+      "leagueId": 87,
+      "name": "LaLiga"
+     },
+     "status": {
+      "utcTime": "2026-12-16T20:00:00.000Z",
+      "finished": false,
+      "cancelled": true,
+      "started": false
+     }
+    },
+    {
+     "id": 4008,
+     "home": {
+      "id": 8633,
+      "name": "Real Madrid",
+      "score": null
+     },
+     "away": {
+      "id": 3,
+      "name": "Sevilla",
+      "score": null
+     },
+     "tournament": {
+      "leagueId": 87,
+      "name": "LaLiga"
+     },
+     "status": {
+      "utcTime": "2026-12-20T20:00:00.000Z",
+      "finished": false,
+      "cancelled": false,
+      "started": false
+     }
+    }
+   ]
+  }
+ },
+ "table": [
+  {
+   "data": {
+    "leagueId": 87,
+    "leagueName": "LaLiga",
+    "legend": [
+     {
+      "title": "Champions League",
+      "color": "#2AD572",
+      "indices": [
+       0,
+       1,
+       2,
+       3
+      ]
+     }
+    ],
+    "table": {
+     "all": [
+      {
+       "idx": 1,
+       "id": 8633,
+       "name": "Real Madrid",
+       "played": 15,
+       "pts": 38,
+       "goalConDiff": 22,
+       "scoresStr": "35-13"
+      },
+      {
+       "idx": 2,
+       "id": 8634,
+       "name": "Barcelona",
+       "played": 15,
+       "pts": 34,
+       "goalConDiff": 25,
+       "scoresStr": "40-15"
+      },
+      {
+       "idx": 3,
+       "id": 9906,
+       "name": "Atlético Madrid",
+       "played": 15,
+       "pts": 31,
+       "goalConDiff": 14,
+       "scoresStr": "26-12"
+      },
+      {
+       "idx": 4,
+       "id": 8302,
+       "name": "Girona FC",
+       "played": 14,
+       "pts": 25,
+       "goalConDiff": 3,
+       "scoresStr": "20-17"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "data": {
+    "leagueId": 42,
+    "leagueName": "Champions League",
+    "legend": [],
+    "tables": [
+     {
+      "leagueName": "League phase",
+      "table": {
+       "all": [
+        {
+         "idx": 1,
+         "id": 9875,
+         "name": "Juventus",
+         "played": 6,
+         "pts": 13,
+         "goalConDiff": 6
+        },
+        {
+         "idx": 2,
+         "id": 8633,
+         "name": "Real Madrid",
+         "played": 6,
+         "pts": 12,
+         "goalConDiff": 8
+        }
+       ]
+      }
+     },
+     {
+      "leagueName": "Other group",
+      "table": {
+       "all": [
+        {
+         "idx": 1,
+         "id": 77,
+         "name": "Someone",
+         "played": 6,
+         "pts": 10,
+         "goalConDiff": 1
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "data": {
+    "leagueId": 138,
+    "leagueName": "Copa del Rey",
+    "legend": [],
+    "table": {
+     "all": [
+      {
+       "idx": 1,
+       "id": 8633,
+       "name": "Real Madrid",
+       "played": 1,
+       "pts": 3,
+       "goalConDiff": 1
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

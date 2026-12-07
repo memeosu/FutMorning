@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 S = 2
 W = 1080
-FONT_DIR = Path(__file__).parent / "fonts"
+FONT_DIR = Path(__file__).resolve().parent.parent / "fonts"
 UA = "football-report/2.0"
 
 PLAYER_IMG = "https://images.fotmob.com/image_resources/playerimages/{}.png"

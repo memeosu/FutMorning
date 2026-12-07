@@ -1,0 +1,14 @@
+[tool.ruff]
+line-length = 140
+target-version = "py312"
+extend-exclude = ["sources.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I"]
+ignore = ["E731", "B023", "B008", "B905", "B007"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["futmorning", "bot", "factories"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

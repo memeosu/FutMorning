@@ -1,0 +1,50 @@
+"""The Cloudflare Worker's API (BOT_API_URL + BOT_API_KEY): users, and what was sent per match."""
+import json
+import os
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+from .config import BOT_API
+from .net import http
+
+
+def api(path, payload=None):
+    headers = {"Authorization": f"Bearer {os.environ['BOT_API_KEY']}"}
+    data = None
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    return json.loads(http(f"{BOT_API}{path}", headers=headers, data=data))
+
+
+def load_users():
+    users = api("/api/users")["users"]
+    for u in users:
+        u["chat_id"] = str(u["chat_id"])
+        u["zone"] = ZoneInfo(u["tz"])
+        u["ids"] = {t["fotmob"] for t in u["teams"] if t.get("fotmob") is not None}
+    return users
+
+
+_touched = set()  # matches whose state changed this run
+
+
+def load_state():
+    """What each chat was sent, per match (kept by the Worker)."""
+    since = int((datetime.now(timezone.utc) - timedelta(days=4)).timestamp() * 1000)
+    return api(f"/api/state?since={since}")["entries"]
+
+
+def save_state(state):
+    changed = {k: state[k] for k in _touched if k in state}
+    if changed:
+        api("/api/state", {"entries": changed})
+
+
+def state_entry(state, c):
+    """Per-match state: what each chat got, and uploaded file_ids to reuse."""
+    st = state.setdefault(c["key"], {"kickoff": c["kickoff"].isoformat()})
+    _touched.add(c["key"])
+    st.setdefault("chats", {})
+    st.setdefault("files", {})
+    return st

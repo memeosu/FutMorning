@@ -1,0 +1,2 @@
+# what the bot needs to run (GitHub Actions installs this)
+pillow==13.0.0
