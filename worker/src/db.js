@@ -12,24 +12,38 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS images (key TEXT PRIMARY KEY, id TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', pos INTEGER NOT NULL DEFAULT 0, png BLOB NOT NULL, t INTEGER NOT NULL)`,
 ];
 
-// columns added after the first release (a duplicate column error means it's already there)
+// Every change to the database is a numbered migration, run once and in order, and recorded
+// in schema_migrations. Never change one that's been deployed: add the next number.
+// Write each so that running it twice is harmless: two Workers starting at once may both
+// try, and "already exists" / "duplicate column" errors are taken to mean it's been done.
+// Databases from before this table were made by 1-4 already; they're simply recorded.
 export const MIGRATIONS = [
-  "ALTER TABLE follows ADD COLUMN pos INTEGER",
-  "ALTER TABLE images ADD COLUMN sig TEXT",
-  "ALTER TABLE users ADD COLUMN onboard TEXT", // step waiting for typed text: team / tz (":s" = a single choice, not the full set-up)
+  { id: 1, name: "tables", sql: SCHEMA },
+  { id: 2, name: "follows.pos", sql: ["ALTER TABLE follows ADD COLUMN pos INTEGER"] },
+  { id: 3, name: "images.sig", sql: ["ALTER TABLE images ADD COLUMN sig TEXT"] },
+  // step waiting for typed text: team / tz (":s" = a single choice, not the full set-up)
+  { id: 4, name: "users.onboard", sql: ["ALTER TABLE users ADD COLUMN onboard TEXT"] },
 ];
 
-let schemaReady = false;
+const DONE_ALREADY = /duplicate column|already exists/i;
+const migrated = new WeakSet(); // databases this Worker instance has brought up to date
 
 export async function ensureSchema(env) {
-  if (schemaReady) return;
-  await env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s)));
-  for (const sql of MIGRATIONS) {
-    await env.DB.prepare(sql).run().catch((e) => {
-      if (!/duplicate column/i.test(String(e.message || e))) throw e;
-    });
+  if (migrated.has(env.DB)) return;
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS schema_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, t INTEGER NOT NULL)").run();
+  const { results } = await env.DB.prepare("SELECT id FROM schema_migrations").all();
+  const done = new Set(results.map((r) => r.id));
+  for (const m of MIGRATIONS) {
+    if (done.has(m.id)) continue;
+    for (const sql of m.sql) {
+      await env.DB.prepare(sql).run().catch((e) => {
+        if (!DONE_ALREADY.test(String(e.message || e))) throw new Error(`migration ${m.id} (${m.name}) failed: ${e.message || e}`);
+      });
+    }
+    await env.DB.prepare("INSERT OR IGNORE INTO schema_migrations (id, name, t) VALUES (?, ?, ?)").bind(m.id, m.name, Date.now()).run();
+    console.log(`database: migration ${m.id} (${m.name}) applied`);
   }
-  schemaReady = true;
+  migrated.add(env.DB);
 }
 
 export const num = (v, d) => (Number.isFinite(Number(v)) && v !== "" && v != null ? Number(v) : d);

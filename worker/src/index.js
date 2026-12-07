@@ -16,7 +16,7 @@
 // D1:      DB
 
 import { cmdLast, cmdNext, cmdReport, cmdTable, pickAction } from "./commands.js";
-import { SCHEMA, apiUsers, ensureSchema } from "./db.js";
+import { MIGRATIONS, SCHEMA, apiUsers, ensureSchema } from "./db.js";
 import { espnTeamId, fillEspnIds } from "./espn.js";
 import { fotmobMatch, fotmobTeam, jsonAt, searchTeam } from "./fotmob.js";
 import { expectedPictures, leagueTables, nextSig, tableSig, teamTables } from "./pictures.js";
@@ -113,4 +113,4 @@ export default {
 };
 
 // exported for the local test
-export const _test = { teamTables, nextSig, tableSig, leagueTables, expectedPictures, fotmobTeam, fotmobMatch, jsonAt, cmdNext, cmdLast, cmdTable, cmdReport, pickAction, clearOld, maybeStartRun, maybeRefreshImages, espnTeamId, searchTeam, fillEspnIds, matchKey, findTimezone, shortName, startOfDay, SCHEMA };
+export const _test = { teamTables, nextSig, tableSig, leagueTables, expectedPictures, fotmobTeam, fotmobMatch, jsonAt, cmdNext, cmdLast, cmdTable, cmdReport, pickAction, clearOld, maybeStartRun, maybeRefreshImages, espnTeamId, searchTeam, fillEspnIds, matchKey, findTimezone, shortName, startOfDay, SCHEMA, MIGRATIONS, ensureSchema };
