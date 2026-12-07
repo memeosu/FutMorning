@@ -107,11 +107,13 @@ The **Settings** button next to the message box (and the button on `/settings` a
 - **Morning window**: the presets or any hours, with a preview of when reports arrive
 - **Done**: closes the app and sends a summary to the chat
 
+It's built to feel like Telegram's own settings: grouped lists on Telegram's light or dark theme, system type, one green accent. Motion is used only to explain a change (rows slide when reordered, the window selector springs to its new spot, a removed team collapses) through [Motion](https://motion.dev)'s small build, served by the Worker at `/app/motion.js` (`worker/scripts/vendor-motion.mjs` regenerates it). Reduced-motion settings keep only fades.
+
 People who haven't joined can join from the app too, by the same rules as `/start`. The app is served by the Worker at `/app`; every request carries Telegram's signed `initData`, which the Worker checks with the bot token, so it knows who's asking without a login. The menu button is set by `/setup`, and by the hourly clean-up after a deploy.
 
 ## Admin page
 
-Open the Settings app and tap **Open the admin dashboard** (only you see it): Telegram vouches it's you, so you're signed in straight away. Or send `/admin` to the bot: it answers with a button that opens `https://<your worker>/admin` and signs that browser in for 7 days; the button works once, for 10 minutes, and only your chat gets one. No password to keep.
+Open the Settings app and tap **Admin dashboard** (only you see it): Telegram vouches it's you, so you're signed in straight away. Or send `/admin` to the bot: it answers with a button that opens `https://<your worker>/admin` and signs that browser in for 7 days; the button works once, for 10 minutes, and only your chat gets one. No password to keep.
 
 | Section | Shows | You can |
 |---|---|---|

@@ -4,7 +4,7 @@ import { createHmac } from "node:crypto";
 import { beforeEach, test } from "node:test";
 import worker, { _test } from "../src/index.js";
 import { checkInitData } from "../src/miniapp.js";
-import { APP_JS } from "../src/miniapp-page.js";
+import { APP_JS, MOTION_JS } from "../src/miniapp-page.js";
 import { setSignupMode } from "../src/signup.js";
 import { OWNER, fakeFetch, makeCtx, makeEnv } from "./helpers.js";
 
@@ -49,6 +49,10 @@ test("the page and script are served, with a strict CSP", async () => {
   const js = await worker.fetch(new Request("https://bot.example/app/app.js"), env, makeCtx());
   assert.match(js.headers.get("content-type"), /javascript/);
   assert.doesNotThrow(() => new Function(APP_JS), "the script parses");
+  const motion = await worker.fetch(new Request("https://bot.example/app/motion.js"), env, makeCtx());
+  assert.match(motion.headers.get("content-type"), /javascript/);
+  assert.match(await motion.text(), /Motion/);
+  assert.doesNotThrow(() => new Function(MOTION_JS), "motion parses");
 });
 
 test("settings: follow, reorder, unfollow, with the team limit", async () => {

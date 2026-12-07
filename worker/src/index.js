@@ -21,7 +21,7 @@
 
 import { adminRequest } from "./admin.js";
 import { appApi } from "./miniapp.js";
-import { APP_CSP, APP_HTML, APP_JS } from "./miniapp-page.js";
+import { APP_CSP, APP_HTML, APP_JS, MOTION_JS } from "./miniapp-page.js";
 import { alertOwner } from "./alerts.js";
 import { cmdLast, cmdNext, cmdReport, cmdTable, pickAction } from "./commands.js";
 import { MIGRATIONS, SCHEMA, apiUsers, ensureSchema } from "./db.js";
@@ -91,6 +91,9 @@ async function route(request, env, ctx) {
   }
   if (url.pathname === "/app/app.js") {
     return new Response(APP_JS, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", "x-content-type-options": "nosniff" } });
+  }
+  if (url.pathname === "/app/motion.js") {
+    return new Response(MOTION_JS, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=86400", "x-content-type-options": "nosniff" } });
   }
   if (url.pathname.startsWith("/app/api/")) return appApi(request, env, url);
   if (url.pathname.startsWith("/api/")) {
