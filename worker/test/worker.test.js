@@ -79,6 +79,20 @@ test("a stranger asks to join, the owner approves, onboarding starts", async () 
   assert.match(welcome.text, /Which team do you follow\?/);
 });
 
+test("chat onboarding is a team, then the time zone, and done", async () => {
+  await update(message(OWNER, "/start"));
+  const first = net.telegram("sendMessage").filter((m) => String(m.chat_id) === OWNER).at(-1);
+  assert.match(first.text, /Which team do you follow\?/);
+  await update(button(OWNER, "ob:t:8633"));
+  await update(button(OWNER, "ob:next"));
+  assert.match(net.telegram("editMessageText").at(-1).text, /Last step: where are you\?/);
+  await update(button(OWNER, "ob:tz:Europe/London"));
+  const done = net.telegram("editMessageText").at(-1);
+  assert.match(done.text, /You're all set!/);
+  assert.match(done.text, /Real Madrid/);
+  assert.match(done.text, /Europe\/London/);
+});
+
 test("only the owner can approve", async () => {
   await update(message("42", "/start"));
   await update(message("43", "/start"));

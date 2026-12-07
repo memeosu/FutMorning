@@ -1,4 +1,5 @@
-// Onboarding: new users choose teams, time zone and window with buttons.
+// Onboarding in the chat: a team, then the time zone, and done (the window starts at the default;
+// /settings changes it). The Mini App does the same in two taps.
 
 import { HIGHLIGHTS, followTeam, setTimezone, setWindow } from "./commands.js";
 import { getFollows } from "./db.js";
@@ -16,6 +17,7 @@ export const POPULAR = [
   ["Man City", 8456, "Manchester City", "Premier League"], ["Man Utd", 10260, "Manchester United", "Premier League"],
   ["Chelsea", 8455, "Chelsea", "Premier League"], ["Bayern", 9823, "Bayern München", "Bundesliga"],
   ["PSG", 9847, "Paris Saint-Germain", "Ligue 1"], ["Inter", 8636, "Inter", "Serie A"],
+  ["Juventus", 9885, "Juventus", "Serie A"], ["Dortmund", 9789, "Borussia Dortmund", "Bundesliga"],
 ];
 
 export const ZONES = [
@@ -33,6 +35,8 @@ export async function editStep(env, user, messageId, view) {
     .catch((e) => { if (!/not modified/i.test(e.message)) throw e; });
 }
 
+export const WELCOME = "👋 <b>Welcome to FutMorning!</b>\nMatch reports for your teams, waiting here when you wake up.\n\n";
+
 export const startOnboarding = async (env, user, greeting = "") => {
   const v = await teamStep(env, user, false, greeting);
   return send(env, user.chat_id, v.text, { reply_markup: v.reply_markup });
@@ -43,8 +47,8 @@ export async function teamStep(env, user, solo = false, greeting = "") {
   const s = solo ? ":s" : "";
   const rows = chunk(POPULAR.map(([label, id]) => ({ text: (mine.has(id) ? "✓ " : "") + label, callback_data: `ob:t:${id}${s}` })), 2);
   rows.push([{ text: "🔎 Another team", callback_data: `ob:find${s}` }]);
-  if (!solo && greeting && appButton(env)) rows.unshift(appButton(env, "⚙️ Set everything up in one screen"));
-  return { text: `${greeting}⚽ Which team do you follow?`, reply_markup: { inline_keyboard: rows } };
+  if (!solo && appButton(env)) rows.unshift(appButton(env, "📱 Set up in the app (2 taps)"));
+  return { text: `${greeting}⚽ Which team do you follow?${solo ? "" : " Tap one below."}`, reply_markup: { inline_keyboard: rows } };
 }
 
 export function tzStep(user, solo = true) {
@@ -54,12 +58,7 @@ export function tzStep(user, solo = true) {
   })), 2);
   rows.push([{ text: "🔎 Other city", callback_data: `ob:tzfind${s}` }]);
   const here = ZONES.some(([, tz]) => tz === user.tz) ? "" : `\nNow: <b>${esc(user.tz)}</b> (${fmtTime(now, user.tz)}).`;
-  return { text: `🕐 Where are you? Reports arrive in your morning.${here}`, reply_markup: { inline_keyboard: rows } };
-}
-
-export function windowStep() {
-  const rows = WINDOWS.map((w, i) => [{ text: w.replace("-", "–") + (w === "01:00-08:00" ? " (recommended)" : ""), callback_data: `ob:w:${i}` }]);
-  return { text: "🌅 Which matches should land in your morning report? (kickoff times, your time)", reply_markup: { inline_keyboard: rows } };
+  return { text: `🕐 ${solo ? "Where are you?" : "Last step: where are you?"} Reports arrive by ${esc(user.window_end)} your time.${here}`, reply_markup: { inline_keyboard: rows } };
 }
 
 export async function doneStep(env, user) {
@@ -69,7 +68,7 @@ export async function doneStep(env, user) {
     "",
     `⚽ Teams: ${teams.join(", ") || "none yet (add one with /follow Real Madrid)"}`,
     `🕐 Time zone: ${esc(user.tz)} (now ${fmtTime(new Date(), user.tz)})`,
-    `🌅 Window: kickoffs ${user.window_start}–${user.window_end}, sent by ${user.window_end}`,
+    `🌅 Reports by ${user.window_end}, for kickoffs from ${user.window_start} (change it in /settings)`,
     "",
     "Each morning, for the matches in your window:",
     "• the match card",
@@ -131,7 +130,7 @@ export async function onboardAction(env, user, [step, arg, flag], q) {
     if (!validTz(arg)) return "Unknown time zone.";
     await setOnboard(env, user, null);
     await setTimezone(env, user, arg);
-    await edit(solo ? { text: tzDone(user) } : windowStep());
+    await edit(solo ? { text: tzDone(user) } : await doneStep(env, user));
   } else if (step === "w") {
     const w = WINDOWS[Number(arg)];
     if (!w) return "";
@@ -166,8 +165,7 @@ export async function onboardText(env, user, text) {
     await setOnboard(env, user, null);
     await setTimezone(env, user, tz);
     if (solo) return send(env, user.chat_id, tzDone(user));
-    const v = windowStep();
-    return send(env, user.chat_id, `🕐 Time zone: <b>${esc(tz)}</b> (now ${fmtTime(new Date(), tz)}).\n\n${v.text}`, { reply_markup: v.reply_markup });
+    return send(env, user.chat_id, (await doneStep(env, user)).text);
   }
   await setOnboard(env, user, null);
 }

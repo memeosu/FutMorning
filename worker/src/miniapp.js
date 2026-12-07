@@ -64,17 +64,19 @@ const crest = (id) => `https://images.fotmob.com/image_resources/logo/teamlogo/$
 export async function appState(env, chat, now = Date.now()) {
   const user = await getUser(env, chat);
   const owner = isOwner(env, chat);
-  const base = { owner, mode: await signupMode(env), status: user?.status || "none" };
+  const lim = limits(env);
+  const base = {
+    owner, mode: await signupMode(env), status: user?.status || "none",
+    popular: POPULAR.map(([label, id, name, leagueName]) => ({ id, label, name, leagueName, crest: crest(id) })),
+    maxTeams: owner ? null : lim.teams, tz: user?.tz || "Asia/Singapore", window: { start: user?.window_start || "01:00", end: user?.window_end || "08:00" },
+  };
   if (user?.status !== "active") return base;
   const teams = (await getFollows(env, chat)).map((t) => ({ id: t.fotmob, name: t.name, crest: crest(t.fotmob) }));
-  const lim = limits(env);
   return {
     ...base,
     name: user.name,
-    tz: user.tz, localTime: fmtTime(new Date(now), user.tz),
-    window: { start: user.window_start, end: user.window_end },
-    teams, maxTeams: owner ? null : lim.teams,
-    popular: POPULAR.map(([label, id, name, leagueName]) => ({ id, label, name, leagueName, crest: crest(id) })),
+    localTime: fmtTime(new Date(now), user.tz),
+    teams,
     zones: ZONES.map(([city, tz]) => ({ city, tz, localTime: fmtTime(new Date(now), tz) })),
     windows: WINDOWS.map((w) => ({ start: w.slice(0, 5), end: w.slice(6) })),
   };
@@ -98,15 +100,16 @@ export async function appApi(request, env, url, now = Date.now()) {
     await join(env, chat, from, now);
     return Response.json(await appState(env, chat, now));
   }
-  if (me?.status !== "active") return fail("Join first.", 403);
-  const user = me;
-
   if (action === "search") {
     const q = String(body.q || "").trim().slice(0, 60);
     if (q.length < 2) return Response.json({ teams: [] });
     const found = await searchTeams(q, 6).catch(() => []);
     return Response.json({ teams: found.map((t) => ({ id: Number(t.id), name: t.name, leagueName: t.leagueName || "", crest: crest(t.id) })) });
   }
+  if (action === "setup") return setup(env, chat, from, me, body, now);
+  if (me?.status !== "active") return fail("Join first.", 403);
+  const user = me;
+
   if (action === "follow") {
     const id = Number(body.id), name = String(body.name || "").slice(0, 80);
     if (!Number.isInteger(id) || id <= 0 || !name) return fail("Pick a team from the list.");
@@ -139,3 +142,28 @@ export async function appApi(request, env, url, now = Date.now()) {
   return Response.json(await appState(env, chat, now));
 }
 
+
+// First run in one call: join (by the same rules as /start), follow the teams picked, take the
+// phone's time zone, keep the default window, and send the summary to the chat.
+async function setup(env, chat, from, me, body, now) {
+  const picks = (Array.isArray(body.teams) ? body.teams : []).slice(0, 10)
+    .map((t) => ({ id: Number(t?.id), name: String(t?.name || "").slice(0, 80), leagueName: String(t?.leagueName || "").slice(0, 80) }))
+    .filter((t) => Number.isInteger(t.id) && t.id > 0 && t.name);
+  if (!picks.length) return fail("Pick a team first.");
+  let user = me;
+  if (user?.status !== "active") {
+    await join(env, chat, from, now, { quiet: true });
+    user = await getUser(env, chat);
+    if (user?.status !== "active") return Response.json(await appState(env, chat, now)); // waiting for approval, full or closed
+    const tz = String(body.tz || "");
+    if (tz.includes("/") && validTz(tz)) await setTimezone(env, user, new Intl.DateTimeFormat("en", { timeZone: tz }).resolvedOptions().timeZone);
+  }
+  let error = null;
+  for (const t of picks) {
+    const r = await followTeam(env, user, t);
+    if (r.state !== "ok" && r.state !== "dup") { error = r.text.replace(/<[^>]+>/g, ""); break; }
+  }
+  user = await getUser(env, chat);
+  await send(env, chat, (await doneStep(env, user)).text);
+  return Response.json({ ...(await appState(env, chat, now)), error });
+}

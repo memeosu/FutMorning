@@ -10,7 +10,7 @@
 // are removed after IDLE_DAYS, so drive-by sign-ups don't hold places.
 
 import { countUsers, getUser, isOwner, limits } from "./db.js";
-import { startOnboarding } from "./onboarding.js";
+import { WELCOME, startOnboarding } from "./onboarding.js";
 import { send, tg } from "./telegram.js";
 import { tally, usedToday } from "./usage.js";
 import { esc } from "./util.js";
@@ -37,7 +37,8 @@ export function displayName(from) {
 
 const ownerButtons = (rows) => ({ reply_markup: { inline_keyboard: [rows.map(([text, data]) => ({ text, callback_data: data }))] } });
 
-export async function join(env, chat, from, now = Date.now()) {
+// quiet: the Mini App is doing the set-up, so no onboarding message in the chat
+export async function join(env, chat, from, now = Date.now(), { quiet = false } = {}) {
   if (from?.is_bot) return;
   const user = await getUser(env, chat);
   if (user?.status === "banned") return;
@@ -57,7 +58,7 @@ export async function join(env, chat, from, now = Date.now()) {
   const used = await countUsers(env);
   if (open) {
     tally("signups");
-    await startOnboarding(env, { ...(await getUser(env, chat)) }, "👋 Welcome to FutMorning!\n\n");
+    if (!quiet) await startOnboarding(env, { ...(await getUser(env, chat)) }, WELCOME);
     await send(env, env.TELEGRAM_CHAT_ID, `🆕 <b>${esc(name)}</b> joined (${used}/${lim.users} places).`,
       ownerButtons([["🗑 Remove", `remove:${chat}`], ["🚫 Ban", `ban:${chat}`]]));
     return;
@@ -78,7 +79,7 @@ export async function applyDecision(env, action, chat) {
   if (action === "approve") {
     if (user.status !== "active") {
       await env.DB.prepare("UPDATE users SET status = 'active' WHERE chat_id = ?").bind(chat).run();
-      await startOnboarding(env, { ...user, status: "active" }, "✅ You're in!\n\n");
+      await startOnboarding(env, { ...user, status: "active" }, "✅ You're in! Two taps and you're set up.\n\n");
     }
     return `✅ Approved <b>${name}</b>`;
   }

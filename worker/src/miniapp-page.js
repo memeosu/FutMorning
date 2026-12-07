@@ -137,6 +137,24 @@ button.row:disabled:active{background:var(--card)}
 .toast button{border:0;background:none;color:var(--accent-text);font-weight:600;padding:4px 8px;border-radius:8px}
 @media (prefers-reduced-transparency:reduce){:root{--chrome:var(--card)}html[data-scheme=dark]{--chrome:#1c1c1e}}
 @media (prefers-contrast:more){:root{--line:var(--hint)}}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}
+.tile{position:relative;border:0;background:var(--card);border-radius:14px;padding:16px 6px 12px;display:flex;flex-direction:column;align-items:center;gap:8px;
+  font-size:13px;line-height:16px;font-weight:500;letter-spacing:-.006em;transition:transform .16s cubic-bezier(.23,1,.32,1),box-shadow .15s ease}
+.tile:active{transform:scale(.96)}
+.tile img{width:44px;height:44px;object-fit:contain}
+.tile span{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile.on{box-shadow:inset 0 0 0 2px var(--accent)}
+.tick{position:absolute;top:7px;right:7px;width:20px;height:20px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;
+  opacity:0;transform:scale(.6);transition:opacity .15s ease,transform .22s cubic-bezier(.23,1,.32,1)}
+.on .tick{opacity:1;transform:none}
+.tick svg.i{width:12px;height:12px;stroke-width:3.4}
+.sel{position:relative;flex:none;width:24px;height:24px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--hint)}
+.sel .tick{top:2px;right:2px}
+.on .sel{box-shadow:none}
+.note{margin:18px 16px 0;font-size:13px;line-height:18px;letter-spacing:-.006em;color:var(--hint);text-align:center;text-wrap:balance}
+.note b{color:var(--text);font-weight:600}
+.donemark{width:76px;height:76px}
+.center .txt{margin-top:14px}
 [hidden]{display:none!important}
 </style></head>
 <body>
@@ -341,6 +359,7 @@ export const APP_JS = String.raw`(function () {
     var top = stack[stack.length - 1];
     try { if (stack.length > 1) tg.BackButton.show(); else tg.BackButton.hide(); } catch (e) {}
     if (!state || state.status !== "active" || top !== stack[0]) { tg.MainButton.hide(); return; }
+    mainAction = finish;
     tg.MainButton.setParams({ text: state.teams.length ? "Done" : "Pick a team first", color: "#1f8948", text_color: "#ffffff", is_active: state.teams.length > 0, is_visible: true });
   }
 
@@ -587,8 +606,127 @@ export const APP_JS = String.raw`(function () {
     }
   }
 
+  // ------------------------------------------------------------- first run --
+  // One screen: tap your teams, tap Start. Joining, the phone's time zone and the default
+  // window all happen in that one step.
+
+  var setupMode = false, picks = [], mainAction = null;
+  function needsSetup(s) { return (s.status === "none" && s.mode === "open") || (s.status === "active" && !s.teams.length); }
+  function picked(id) { return picks.some(function (t) { return t.id === id; }); }
+
+  function setupView() {
+    stack = [];
+    var zone = (state.status === "active" ? state.tz : deviceZone()) || state.tz;
+    var p = screen("Pick your teams", ["Tap one or more. Their match reports arrive here every morning."]);
+    var input = el("input", { type: "search", id: "q", placeholder: "Search any team", autocomplete: "off", autocapitalize: "words", enterkeyhint: "search", "aria-label": "Search for a team" });
+    var list = el("div"), query = "", results = null, timer = null, seq = 0;
+    p.large.appendChild(el("label", { class: "search" }, [icon("search"), input]));
+    p.body.appendChild(list);
+    p.body.appendChild(el("p", { class: "note" }, ["Reports by ", el("b", { class: "num", text: state.window.end }), ", " + city(zone) + " time. You can change teams and times later."]));
+
+    function tile(t) {
+      return el("button", { class: "tile" + (picked(t.id) ? " on" : ""), "data-pick": String(t.id), "aria-pressed": picked(t.id) ? "true" : "false", on: { click: function () { toggle(t); } } },
+        [crest(t.crest), el("span", { text: t.label || t.name }), el("i", { class: "tick" }, [icon("check")])]);
+    }
+    function resultRow(t) {
+      return el("button", { class: "row icon" + (picked(t.id) ? " on" : ""), "data-pick": String(t.id), "aria-pressed": picked(t.id) ? "true" : "false", on: { click: function () { toggle(t); } } }, [
+        crest(t.crest),
+        el("div", { class: "body" }, [el("span", { class: "t", text: t.name }), el("span", { class: "s", text: t.leagueName || "" })]),
+        el("span", { class: "sel" }, [el("i", { class: "tick" }, [icon("check")])]),
+      ]);
+    }
+    p.refresh = function () {
+      if (query.length >= 2) {
+        if (!results) list.replaceChildren(el("div", { class: "empty", text: "Searching…" }));
+        else if (!results.length) list.replaceChildren(el("div", { class: "empty", text: "No team called “" + query + "”." }));
+        else list.replaceChildren(section("Results", null, results.map(resultRow)));
+        return;
+      }
+      var shown = {}, tiles = [];
+      picks.forEach(function (t) { if (!state.popular.some(function (x) { return x.id === t.id; })) { tiles.push(tile(t)); shown[t.id] = 1; } });
+      state.popular.forEach(function (t) { tiles.push(tile(t)); });
+      list.replaceChildren(el("div", { class: "tiles" }, tiles));
+    };
+    function toggle(t) {
+      if (picked(t.id)) picks = picks.filter(function (x) { return x.id !== t.id; });
+      else if (state.maxTeams && picks.length >= state.maxTeams) { toast("Up to " + state.maxTeams + " teams for now"); haptic("warning"); return; }
+      else { picks.push({ id: t.id, name: t.name, leagueName: t.leagueName || "", crest: t.crest, label: t.label }); }
+      tick();
+      var on = picked(t.id);
+      Array.prototype.forEach.call(document.querySelectorAll('[data-pick="' + t.id + '"]'), function (n) {
+        n.classList.toggle("on", on);
+        n.setAttribute("aria-pressed", on ? "true" : "false");
+        if (on) anim(n.querySelector("img"), { scale: [0.82, 1] }, { type: "spring", bounce: 0.35, visualDuration: 0.3 });
+      });
+      setupButton();
+    }
+    input.addEventListener("input", function () {
+      query = input.value.trim();
+      clearTimeout(timer);
+      results = null;
+      if (query.length < 2) { p.refresh(); return; }
+      timer = setTimeout(function () {
+        var mine = ++seq;
+        p.refresh();
+        api("search", { q: query }).then(function (r) {
+          if (mine !== seq) return;
+          results = r.teams;
+          p.refresh();
+          Array.prototype.forEach.call(list.querySelectorAll(".row"), function (n, i) {
+            anim(n, { opacity: [0, 1], y: [6, 0] }, { duration: 0.24, delay: i * 0.03, ease: EASE });
+          });
+        }).catch(function (e) { if (mine === seq) toast(e.message); });
+      }, 250);
+    });
+    p.refresh();
+    app.replaceChildren(p.el);
+    mainAction = function () { start(zone); };
+    setupButton();
+  }
+
+  function setupButton() {
+    if (!tg) return;
+    try { tg.BackButton.hide(); } catch (e) {}
+    var n = picks.length;
+    tg.MainButton.setParams({
+      text: !n ? "Pick a team" : n === 1 ? "Start with " + picks[0].name : "Start with " + n + " teams",
+      color: "#1f8948", text_color: "#ffffff", is_active: n > 0, is_visible: true,
+    });
+  }
+
+  function start(zone) {
+    if (!picks.length) return;
+    tg.MainButton.showProgress();
+    api("setup", { teams: picks, tz: zone }).then(function (s) {
+      tg.MainButton.hideProgress();
+      state = s;
+      if (s.status !== "active") { setupMode = false; render(); return; }
+      if (s.error) toast(s.error);
+      haptic("success");
+      doneView();
+    }).catch(function (e) { tg.MainButton.hideProgress(); toast(e.message); haptic("error"); });
+  }
+
+  function doneView() {
+    var s = state, lead = s.teams.length ? s.teams[0].name : "your team";
+    var m = svg("svg", { viewBox: "0 0 76 76", class: "donemark", "aria-hidden": "true" });
+    var disc = svg("circle", { cx: 38, cy: 38, r: 38, fill: "#1f8948" });
+    var check = svg("path", { d: "M23 39l10 10 20-22", fill: "none", stroke: "#fff", "stroke-width": 6, "stroke-linecap": "round", "stroke-linejoin": "round", pathLength: 1, "stroke-dasharray": 1, "stroke-dashoffset": reduce ? 0 : 1 });
+    m.appendChild(disc);
+    m.appendChild(check);
+    var more = el("button", { class: "txt", text: "Change times or teams", on: { click: function () { tick(); setupMode = false; stack = []; render(); } } });
+    stack = [];
+    app.replaceChildren(el("div", { class: "screen" }, [el("div", { class: "center" }, [m, el("h1", { text: "You’re all set" }),
+      el("p", { text: "Your first report on " + lead + " lands here by " + s.window.end + ", " + city(s.tz) + " time." }), more])]));
+    anim(m, { scale: [0.6, 1], opacity: [0, 1] }, { type: "spring", bounce: 0.3, visualDuration: 0.4 });
+    if (M && !reduce) M.animate(check, { strokeDashoffset: [1, 0] }, { duration: 0.35, delay: 0.18, ease: EASE });
+    mainAction = function () { tg.close(); };
+    tg.MainButton.setParams({ text: "Close", color: "#1f8948", text_color: "#ffffff", is_active: true, is_visible: true });
+  }
+
   function render() {
     var s = state;
+    if (setupMode) return;
     if (s.status !== "active") { joinView(); chrome(); return; }
     if (!stack.length) {
       app.replaceChildren();
@@ -801,12 +939,14 @@ export const APP_JS = String.raw`(function () {
     change("window", { start: start, end: end }, null);
   }
 
+  function finish() {
+    tg.MainButton.showProgress();
+    api("done", {}).then(function () { haptic("success"); tg.close(); })
+      .catch(function (e) { tg.MainButton.hideProgress(); toast(e.message); });
+  }
+
   if (tg) {
-    tg.MainButton.onClick(function () {
-      tg.MainButton.showProgress();
-      api("done", {}).then(function () { haptic("success"); tg.close(); })
-        .catch(function (e) { tg.MainButton.hideProgress(); toast(e.message); });
-    });
+    tg.MainButton.onClick(function () { if (mainAction) mainAction(); });
     try { tg.BackButton.onClick(pop); } catch (e) {}
   }
   document.addEventListener("keydown", function (e) { if (e.key === "Escape" && stack.length > 1) pop(); });
@@ -817,8 +957,8 @@ export const APP_JS = String.raw`(function () {
   }
   api("state").then(function (s) {
     state = s;
-    render();
-    if (s.status === "active" && !s.teams.length) push(addPage());
+    setupMode = needsSetup(s);
+    if (setupMode) setupView(); else render();
   }).catch(function (e) { centerView("Couldn’t load", e.message, null); });
 })();
 `;

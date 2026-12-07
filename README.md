@@ -83,7 +83,7 @@ A friend opens the bot in Telegram and sends `/start`. What happens next depends
 - **Approval**: you get a message with **Approve / Decline / Ban** buttons; nobody gets anything until you approve them.
 - **Closed**: nobody new can join.
 
-Once in, they're guided with buttons: pick a team (a few popular clubs or any team by name), their time zone, and which kickoffs land in their morning. A declined person can't ask again; a removed one can; a banned one is ignored completely.
+Setting up takes two taps. The welcome message's **Set up in the app** button (or the **Settings** menu button) opens a screen of club crests: tap your teams, tap **Start**. That one step joins them (in Open mode), follows the teams, takes the time zone from their phone and keeps the default window (01:00–08:00); the summary lands in the chat. In the chat itself it's just as short: tap a team, then a city. Teams, time zone and window can all be changed later in the app or with `/settings`. A declined person can't ask again; a removed one can; a banned one is ignored completely.
 
 To stop abuse, whatever the mode: bot accounts are ignored, each person can send at most `MAX_PER_MINUTE` messages or button presses a minute (they're told once to slow down), and anyone who hasn't picked a team 3 days after joining is removed, so drive-by sign-ups don't hold places. Requests you never answered expire after 14 days. Limits are in `worker/wrangler.toml`:
 
@@ -109,7 +109,7 @@ The **Settings** button next to the message box (and the button on `/settings` a
 
 It takes after iOS settings: large titles that hand over to a frosted bar as you scroll, inset grouped lists on Telegram's light or dark theme, system type, one green accent. Adding a team and picking a time zone open as pages that slide in from the right and close with Telegram's Back button. Swipe left on a team to remove it (or tap **Edit**), with Undo instead of a confirm dialog; in Edit, drag the handles to reorder. The window selector's thumb can be dragged too. Everything you touch follows the finger and settles on a spring from [Motion](https://motion.dev) (the vanilla Framer Motion, served by the Worker at `/app/motion.js`; `worker/scripts/vendor-motion.mjs` regenerates it), so any motion can be caught mid-way. Reduced-motion settings keep only fades; reduced transparency makes the frosted surfaces solid.
 
-People who haven't joined can join from the app too, by the same rules as `/start`. The app is served by the Worker at `/app`; every request carries Telegram's signed `initData`, which the Worker checks with the bot token, so it knows who's asking without a login. The menu button is set by `/setup`, and by the hourly clean-up after a deploy.
+People who haven't joined can set up from the app straight away, by the same rules as `/start` (with Approval on, the app asks the owner and waits). The app is served by the Worker at `/app`; every request carries Telegram's signed `initData`, which the Worker checks with the bot token, so it knows who's asking without a login. The menu button is set by `/setup`, and by the hourly clean-up after a deploy.
 
 ## Admin page
 
