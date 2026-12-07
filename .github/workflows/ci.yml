@@ -1,0 +1,53 @@
+name: CI
+
+# Every pull request and every push to main: lint and test the bot and the Worker,
+# and check the Worker still bundles. Nothing is sent or deployed. About a minute.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bot:
+    name: Bot (Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"   # as the report workflow
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: pytest -q
+
+  worker:
+    name: Worker (JavaScript)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22         # the tests use Node's built-in SQLite as the database
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - name: Bundle (production and staging)
+        run: |
+          npx wrangler deploy --dry-run --outdir dist
+          npx wrangler deploy --dry-run --outdir dist --env staging

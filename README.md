@@ -25,7 +25,7 @@ Commands like `/next`, `/last` and `/table` answer at any time; `/next` and `/ta
 | Part | Where | Does |
 |---|---|---|
 | `worker/` | Cloudflare Workers (free) | Answers Telegram commands, keeps users, teams and what was sent in a D1 database, clears old messages, and starts the GitHub run when someone's morning is due |
-| `bot.py`, `render.py` | GitHub Actions (free) | Draws the cards and the `/next` and `/table` pictures, fetches and shrinks the video, sends everything |
+| `bot.py`, `futmorning/` | GitHub Actions (free) | Draws the cards and the `/next` and `/table` pictures, fetches and shrinks the video, sends everything |
 | `settings.json` | This repo | Shared settings (below) |
 
 The Worker checks every hour. It starts the workflow only when someone is in their delivery time (as soon as a match in their window has finished, until 5 hours after the window ends) and one of their matches still lacks the report or the video/link. Days without a match use no GitHub minutes at all. Each match is built once; the video is uploaded to Telegram once and sent to every other follower by its Telegram file id, so more friends cost almost nothing.
@@ -113,6 +113,36 @@ Shared by everyone:
 To test without waiting for a match: Actions → "Football report" → Run workflow with `date` = a recent morning your team played, and tick `dry_run` to see it in the log only (the images are attached to the run).
 
 When the GitHub token expires, `/report` replies with a "GitHub … 401" error: make a new one and run `npx wrangler secret put GITHUB_TOKEN` in `worker/`.
+
+## Development
+
+```
+bot.py              entry point for the GitHub run (python bot.py --help)
+futmorning/         the bot, one module per job: fotmob, espn, highlights, delivery, telegram, pictures, render...
+worker/src/         the Worker: index.js routes requests; commands, onboarding, settings, runs, pictures, db...
+tests/              bot tests (pytest), and the fixtures both test suites share
+worker/test/        Worker tests (node --test), with D1 on Node's built-in SQLite
+docs/staging.md     a second bot to try changes on first
+```
+
+Run the tests before pushing; CI runs the same on every pull request (`.github/workflows/ci.yml`):
+
+```
+pip install -r requirements-dev.txt
+ruff check . && pytest
+cd worker && npm ci && npm run lint && npm test
+```
+
+Nothing in the tests touches the network, Telegram or your database: FotMob, ESPN and YouTube data come from small hand-written fixtures in `tests/`.
+
+Some rules the tests hold the code to:
+
+- **The bot and the Worker compute the same picture fingerprints** (`next_sig`/`table_sig` in `futmorning/pictures.py`, `nextSig`/`tableSig` in `worker/src/pictures.js`). Both are checked against `tests/fixtures/fotmob_team_8633.sigs.json`. Change one, change the other, then the golden file.
+- **Nothing is sent twice.** Each match is built once; each chat's progress is saved as soon as something is sent.
+- **`bot.py` keeps every name it has**, because the private video sources module is handed it in `sources.setup()`.
+- **Database changes are numbered migrations** in `worker/src/db.js`, run once each. Add the next number; never edit one that's been deployed.
+
+Try changes on the [staging bot](docs/staging.md) before merging them: `npm run deploy:staging` in `worker/` deploys the Worker, and the staging runs use the branch set in its `GITHUB_REF`.
 
 ## Limits
 

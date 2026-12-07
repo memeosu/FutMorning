@@ -6,3 +6,4 @@ worker/.wrangler/
 
 # video sources: kept out of the repo, written from the VIDEO_SOURCES secret
 sources.py
+worker/dist/
