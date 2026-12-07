@@ -98,9 +98,20 @@ To stop abuse, whatever the mode: bot accounts are ignored, each person can send
 
 Change a number, then run `npx wrangler deploy` in `worker/`.
 
+## Settings app
+
+The **Settings** button next to the message box (and the button on `/settings` and in the welcome message) opens a Telegram Mini App with everything on one screen:
+
+- **Teams**: search any team (with crests) or tap a popular club, reorder them (the first leads the digest and tables), remove one
+- **Time zone**: one tap for the phone's own zone, a few common cities, or type any city
+- **Morning window**: the presets or any hours, with a preview of when reports arrive
+- **Done**: closes the app and sends a summary to the chat
+
+People who haven't joined can join from the app too, by the same rules as `/start`. The app is served by the Worker at `/app`; every request carries Telegram's signed `initData`, which the Worker checks with the bot token, so it knows who's asking without a login. The menu button is set by `/setup`, and by the hourly clean-up after a deploy.
+
 ## Admin page
 
-Send `/admin` to the bot. It answers with a button that opens `https://<your worker>/admin` and signs that browser in for 7 days; the button works once, for 10 minutes, and only your chat gets one. No password to keep.
+Open the Settings app and tap **Open the admin dashboard** (only you see it): Telegram vouches it's you, so you're signed in straight away. Or send `/admin` to the bot: it answers with a button that opens `https://<your worker>/admin` and signs that browser in for 7 days; the button works once, for 10 minutes, and only your chat gets one. No password to keep.
 
 | Section | Shows | You can |
 |---|---|---|

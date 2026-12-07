@@ -11,6 +11,7 @@ import { MODES, applyDecision, setSignupMode, signupMode } from "./signup.js";
 import { send } from "./telegram.js";
 import { QUOTAS, today, usageDays } from "./usage.js";
 import { esc } from "./util.js";
+import { checkInitData } from "./miniapp.js";
 
 const COOKIE = "fm_admin";
 export const LOGIN_TTL = 10 * 60e3;
@@ -58,9 +59,14 @@ export async function adminRequest(request, env, url, now = Date.now()) {
     const t = url.searchParams.get("t") || "";
     const ok = /^[0-9a-f]{64}$/.test(t) && (await env.DB.prepare("DELETE FROM admin_sessions WHERE id = ? AND kind = 'login' AND expires > ? RETURNING id").bind(t, now).first("id"));
     if (!ok) return html(page("Link expired", `<p class="empty">This link has been used or has expired. Send <b>/admin</b> to the bot for a new one.</p>`), 403);
-    const id = randomId();
-    await env.DB.prepare("INSERT INTO admin_sessions (id, kind, expires) VALUES (?, 'session', ?)").bind(id, now + SESSION_TTL).run();
-    return redirect("/admin", { "set-cookie": `${COOKIE}=${id}; Path=/admin; Max-Age=${SESSION_TTL / 1000}; HttpOnly; Secure; SameSite=Strict` });
+    return startSession(env, now);
+  }
+  if (url.pathname === "/admin/tg" && request.method === "POST") {
+    // from the Mini App: Telegram's signed initData says it's the owner, so sign this webview in
+    const form = await request.formData().catch(() => null);
+    const from = await checkInitData(env, String(form?.get("init_data") || ""), now);
+    if (!from || !isOwner(env, from.id)) return html(page("Not allowed", `<p class="empty">Only the bot's owner can open this.</p>`), 403);
+    return startSession(env, now);
   }
   const session = await signedIn(request, env, now);
   if (!session) {
@@ -82,6 +88,12 @@ export async function adminRequest(request, env, url, now = Date.now()) {
   }
   if (url.pathname !== "/admin") return new Response("not found", { status: 404 });
   return html(page("FutMorning admin", render(await adminData(env, now), env, url.searchParams.get("note"))));
+}
+
+async function startSession(env, now) {
+  const id = randomId();
+  await env.DB.prepare("INSERT INTO admin_sessions (id, kind, expires) VALUES (?, 'session', ?)").bind(id, now + SESSION_TTL).run();
+  return redirect("/admin", { "set-cookie": `${COOKIE}=${id}; Path=/admin; Max-Age=${SESSION_TTL / 1000}; HttpOnly; Secure; SameSite=Strict` });
 }
 
 const DELIVERY_ACTIONS = {
@@ -149,7 +161,7 @@ const CSS = `
 :root{--cream:#f3f0e8;--ink:#11170e;--muted:#5d6458;--green:#1f8948;--green2:#30a25c;--sun:#f7c625;--line:#dcd6c8;--card:#fffdf8;--red:#b8321f}
 *{box-sizing:border-box}body{margin:0;background:var(--cream);color:var(--ink);font:15px/1.45 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
 header{background:repeating-linear-gradient(90deg,var(--green) 0 60px,var(--green2) 60px 120px);color:#fff;padding:18px 24px;display:flex;align-items:center;gap:12px}
-header h1{font-size:22px;letter-spacing:-.02em;margin:0;font-weight:800}header .sub{opacity:.85;font-size:13px}header form{margin-left:auto}
+header h1{font-size:22px;letter-spacing:-.02em;margin:0;font-weight:800}header .sub{opacity:.85;font-size:13px}header .back{margin-left:auto;color:#fff;font-size:14px;margin-right:6px}
 main{max-width:1100px;margin:0 auto;padding:20px 16px 60px}
 .note{background:#fff7d6;border:1px solid var(--sun);border-radius:10px;padding:10px 14px;margin-bottom:16px}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:22px}
@@ -258,6 +270,6 @@ export function render(d, env, note) {
 
   const where = env.DEPLOY_ENV === "staging" ? " · staging" : "";
   return `<header>${BALL}<div><h1>FutMorning admin</h1><div class="sub">${esc(fmt(now, ownerTz))} (${esc(ownerTz)})${esc(where)}</div></div>
-    <form method="post" action="/admin/logout"><button>Sign out</button></form></header>
+    <a class="back" href="/app">Settings app</a><form method="post" action="/admin/logout"><button>Sign out</button></form></header>
     <main>${note ? `<div class="note">${esc(note)}</div>` : ""}<div class="stats">${stats}</div>${signup}${usersSection}${deliveries}${quotas}${runsSection}</main>`;
 }

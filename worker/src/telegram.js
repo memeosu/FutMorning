@@ -43,6 +43,22 @@ export async function send(env, chat, text, extra = {}) {
   return msg;
 }
 
+// The button left of the message box opens the Mini App (settings), for everyone.
+export const setMenuButton = (env, origin) => tg(env, "setChatMenuButton", {
+  menu_button: { type: "web_app", text: "Settings", web_app: { url: `${origin}/app` } },
+});
+
+// Remembered from the first Telegram update after a deploy, for the hourly jobs, which
+// have no request to read it from.
+let originSaved = "";
+export async function saveOrigin(env, origin) {
+  if (originSaved === origin) return;
+  await env.DB.prepare("INSERT OR REPLACE INTO state (key, value, t) VALUES ('_origin', ?, ?)").bind(origin, Date.now() + 3650 * 86400e3).run();
+  originSaved = origin;
+}
+
+export const appButton = (env, text = "⚙️ Open settings") => (env.PUBLIC_URL ? [{ text, web_app: { url: `${env.PUBLIC_URL}/app` } }] : null);
+
 export async function setup(origin, env) {
   const webhook = await tg(env, "setWebhook", {
     url: `${origin}/telegram`,
@@ -53,6 +69,7 @@ export async function setup(origin, env) {
   const asList = (cmds) => cmds.map(([command, description]) => ({ command, description }));
   await tg(env, "setMyCommands", { commands: asList(COMMANDS) });
   await tg(env, "setMyCommands", { commands: asList(OWNER_COMMANDS), scope: { type: "chat", chat_id: Number(env.TELEGRAM_CHAT_ID) } });
+  await setMenuButton(env, origin);
   await ensureOwner(env);
   return { webhook, tables: SCHEMA.length };
 }
@@ -91,11 +108,14 @@ export async function clearOld(env, now = Date.now()) {
 }
 
 // Telegram's command menu, updated once after a deploy that changes it.
-export const COMMANDS_VERSION = "3";
+export const COMMANDS_VERSION = "4"; // 4: the Settings menu button opens the Mini App
 
 export async function updateCommands(env) {
   const row = await env.DB.prepare("SELECT value FROM state WHERE key = '_commands'").first();
   if (row?.value === JSON.stringify(COMMANDS_VERSION)) return;
+  const origin = await env.DB.prepare("SELECT value FROM state WHERE key = '_origin'").first("value");
+  if (!origin) return; // the Worker's address comes with the first Telegram update: try again next hour
+  await setMenuButton(env, origin);
   const asList = (cmds) => cmds.map(([command, description]) => ({ command, description }));
   await tg(env, "setMyCommands", { commands: asList(COMMANDS) });
   await tg(env, "setMyCommands", { commands: asList(OWNER_COMMANDS), scope: { type: "chat", chat_id: Number(env.TELEGRAM_CHAT_ID) } });

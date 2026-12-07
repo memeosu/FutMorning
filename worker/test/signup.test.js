@@ -109,3 +109,10 @@ test("usage is counted per day", async () => {
   const r = await env.DB.prepare("SELECT key, n FROM usage WHERE key = 'signups'").first();
   assert.equal(r.n, 1);
 });
+
+test("the sign-up mode chosen on the admin page survives the weekly clean-up", async () => {
+  await setSignupMode(env, "closed");
+  await _test.clearOld(env, Date.now() + 30 * 86400e3);
+  const { signupMode } = await import("../src/signup.js");
+  assert.equal(await signupMode(env), "closed");
+});

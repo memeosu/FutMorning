@@ -3,7 +3,7 @@
 import { setWindow } from "./commands.js";
 import { getFollows } from "./db.js";
 import { dropImages } from "./pictures.js";
-import { send, tg } from "./telegram.js";
+import { appButton, send, tg } from "./telegram.js";
 import { esc } from "./util.js";
 
 export const WINDOWS = ["00:00-08:00", "01:00-08:00", "02:00-09:00", "05:00-11:00"];
@@ -25,6 +25,7 @@ export async function settingsView(env, user) {
     ...(i ? [{ text: `⬆️ ${t.name}`, callback_data: `st:up:${t.fotmob}` }] : []),
     { text: `✖️ ${t.name}`, callback_data: `st:rm:${t.fotmob}` },
   ]);
+  if (appButton(env)) rows.unshift(appButton(env, "⚙️ Open settings app"));
   const current = `${user.window_start}-${user.window_end}`;
   rows.push(WINDOWS.map((w) => ({ text: (w === current ? "✓ " : "") + w.replace("-", "–"), callback_data: `st:win:${w.replace(/:/g, "")}` })).slice(0, 2));
   rows.push(WINDOWS.map((w) => ({ text: (w === current ? "✓ " : "") + w.replace("-", "–"), callback_data: `st:win:${w.replace(/:/g, "")}` })).slice(2));

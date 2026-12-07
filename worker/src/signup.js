@@ -26,7 +26,8 @@ export async function signupMode(env) {
 
 export async function setSignupMode(env, mode) {
   if (!MODES.includes(mode)) throw new Error(`sign-up mode must be one of ${MODES.join(", ")}`);
-  await env.DB.prepare("INSERT OR REPLACE INTO state (key, value, t) VALUES ('_signup', ?, ?)").bind(JSON.stringify({ mode }), Date.now()).run();
+  // a far-future time keeps the row out of the weekly state clean-up
+  await env.DB.prepare("INSERT OR REPLACE INTO state (key, value, t) VALUES ('_signup', ?, ?)").bind(JSON.stringify({ mode }), Date.now() + 3650 * 86400e3).run();
 }
 
 export function displayName(from) {

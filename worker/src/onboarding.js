@@ -4,7 +4,7 @@ import { HIGHLIGHTS, followTeam, setTimezone, setWindow } from "./commands.js";
 import { getFollows } from "./db.js";
 import { searchTeams } from "./fotmob.js";
 import { WINDOWS } from "./settings.js";
-import { send, tg } from "./telegram.js";
+import { appButton, send, tg } from "./telegram.js";
 import { chunk, esc, findTimezone, fmtTime, validTz } from "./util.js";
 
 // New users choose teams, time zone and window with buttons (callback data "ob:<step>[:arg][:s]").
@@ -43,6 +43,7 @@ export async function teamStep(env, user, solo = false, greeting = "") {
   const s = solo ? ":s" : "";
   const rows = chunk(POPULAR.map(([label, id]) => ({ text: (mine.has(id) ? "✓ " : "") + label, callback_data: `ob:t:${id}${s}` })), 2);
   rows.push([{ text: "🔎 Another team", callback_data: `ob:find${s}` }]);
+  if (!solo && greeting && appButton(env)) rows.unshift(appButton(env, "⚙️ Set everything up in one screen"));
   return { text: `${greeting}⚽ Which team do you follow?`, reply_markup: { inline_keyboard: rows } };
 }
 

@@ -20,6 +20,8 @@
 // Queues:  DELIVERIES (and its dead-letter queue)
 
 import { adminRequest } from "./admin.js";
+import { appApi } from "./miniapp.js";
+import { APP_CSP, APP_HTML, APP_JS } from "./miniapp-page.js";
 import { alertOwner } from "./alerts.js";
 import { cmdLast, cmdNext, cmdReport, cmdTable, pickAction } from "./commands.js";
 import { MIGRATIONS, SCHEMA, apiUsers, ensureSchema } from "./db.js";
@@ -28,7 +30,7 @@ import { espnTeamId, fillEspnIds } from "./espn.js";
 import { fotmobMatch, fotmobTeam, jsonAt, searchTeam } from "./fotmob.js";
 import { expectedPictures, leagueTables, nextSig, tableSig, teamTables } from "./pictures.js";
 import { matchKey, maybeRefreshImages, maybeStartRun } from "./runs.js";
-import { clearOld, rememberMany, setup, updateCommands } from "./telegram.js";
+import { clearOld, rememberMany, saveOrigin, setup, updateCommands } from "./telegram.js";
 import { pruneIdle } from "./signup.js";
 import { handleUpdate } from "./updates.js";
 import { flushUsage, tally } from "./usage.js";
@@ -79,10 +81,18 @@ async function route(request, env, ctx) {
       return new Response("forbidden", { status: 403 });
     }
     const update = await request.json();
+    ctx.waitUntil(saveOrigin(env, url.origin).catch(() => {}));
     ctx.waitUntil(handleUpdate(update, env).catch((e) => alertOwner(env, "a Telegram update", e)));
     return new Response("ok");
   }
   if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) return adminRequest(request, env, url);
+  if (url.pathname === "/app" || url.pathname === "/app/") {
+    return new Response(APP_HTML, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": APP_CSP, "cache-control": "no-cache", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" } });
+  }
+  if (url.pathname === "/app/app.js") {
+    return new Response(APP_JS, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", "x-content-type-options": "nosniff" } });
+  }
+  if (url.pathname.startsWith("/app/api/")) return appApi(request, env, url);
   if (url.pathname.startsWith("/api/")) {
     if (!env.BOT_API_KEY || request.headers.get("authorization") !== `Bearer ${env.BOT_API_KEY}`) {
       return new Response("forbidden", { status: 403 });
@@ -151,4 +161,4 @@ async function route(request, env, ctx) {
 }
 
 // exported for the local test
-export const _test = { teamTables, nextSig, tableSig, leagueTables, expectedPictures, fotmobTeam, fotmobMatch, jsonAt, cmdNext, cmdLast, cmdTable, cmdReport, pickAction, clearOld, maybeStartRun, maybeRefreshImages, espnTeamId, searchTeam, fillEspnIds, matchKey, findTimezone, shortName, startOfDay, SCHEMA, MIGRATIONS, ensureSchema, alertOwner, sendJob };
+export const _test = { teamTables, nextSig, tableSig, leagueTables, expectedPictures, fotmobTeam, fotmobMatch, jsonAt, cmdNext, cmdLast, cmdTable, cmdReport, pickAction, clearOld, maybeStartRun, maybeRefreshImages, espnTeamId, searchTeam, fillEspnIds, matchKey, findTimezone, shortName, startOfDay, SCHEMA, MIGRATIONS, ensureSchema, alertOwner, sendJob, updateCommands };
