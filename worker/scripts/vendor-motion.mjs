@@ -1,12 +1,12 @@
-// Rebuilds src/vendor/motion.js: Motion's small WAAPI build (motion.dev, MIT) as one script the
-// Mini App serves from /app/motion.js, exposed as window.Motion = { animate, spring }.
+// Rebuilds src/vendor/motion.js: Motion (motion.dev, MIT; the vanilla Framer Motion) as one script the
+// Mini App serves from /app/motion.js, exposed as window.Motion = { animate }.
 // Run: npm i --no-save motion esbuild && node scripts/vendor-motion.mjs
 import { build } from "esbuild";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 
 const version = JSON.parse(readFileSync(new URL("../node_modules/motion/package.json", import.meta.url))).version;
 const out = await build({
-  stdin: { contents: 'import { animate } from "motion/mini"; import { spring } from "motion"; window.Motion = { animate, spring };', resolveDir: new URL("..", import.meta.url).pathname },
+  stdin: { contents: 'import { animate } from "motion"; window.Motion = { animate };', resolveDir: new URL("..", import.meta.url).pathname },
   bundle: true, minify: true, format: "iife", write: false, legalComments: "none",
 });
 mkdirSync(new URL("../src/vendor/", import.meta.url), { recursive: true });
