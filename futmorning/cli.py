@@ -9,10 +9,11 @@ from .config import BOT_API, HIGHLIGHT_WAIT, SAME_MATCH, VIDEO_WAIT, load_config
 from .delivery import build_match, card_order, deliver, send_digest
 from .fotmob import fotmob_match
 from .highlights import load_channels, save_channels
+from .ledger import Ledger
 from .matches import find_matches
 from .pictures import refresh_images
 from .schedule import delivering, due, in_window, window
-from .store import load_state, load_users, save_state, state_entry
+from .store import load_state, load_users, save_state
 from .telegram import redact, save_messages, tg_send
 from .util import parse_time
 
@@ -44,6 +45,9 @@ def main():
         refresh_images(users, cfg, args.dry_run)
         return
     state = {} if testing else load_state()
+    ledger = Ledger(offline=True) if testing else Ledger.load()
+    ledger.offline = ledger.offline or args.dry_run  # a dry run changes nothing
+    force = bool(args.match)  # asked for again: send it even if it went out before
     load_channels()
 
     def persist():
@@ -58,10 +62,6 @@ def main():
         plan = [(c, [u for u in users if u["ids"] & c["teams"]]) for c in matches]
         if not any(r for _, r in plan):
             raise RuntimeError(f"match {args.match} isn't a match of a followed team")
-        for c, rec in plan:  # asked for again: send it even if it went out before
-            st = state_entry(state, c)
-            for u in rec:
-                st["chats"].pop(u["chat_id"], None)
         print(f"match {args.match}: on request")
     elif args.date:
         day = date.fromisoformat(args.date)
@@ -88,13 +88,13 @@ def main():
             if not (args.match or testing):
                 st = state.get(c["key"]) or {}
                 still_waiting = st.get("expect_video") and now - c["kickoff"] <= VIDEO_WAIT
-                if all(((st.get("chats") or {}).get(u["chat_id"]) or {}).get("report") and
-                       (((st.get("chats") or {}).get(u["chat_id"]) or {}).get("videos") or
-                        (((st.get("chats") or {}).get(u["chat_id"]) or {}).get("link") and not still_waiting))
+                if all(ledger.has(c["key"], u["chat_id"], "report") and
+                       (ledger.videos(c["key"], u["chat_id"]) or
+                        (ledger.has(c["key"], u["chat_id"], "link") and not still_waiting))
                        for u in recipients):
                     continue  # everyone already has the report and the video/link
             try:
-                b = build_match(c, recipients, cfg, state, testing or bool(args.match))
+                b = build_match(c, recipients, cfg, state, ledger, testing or force)
                 if b:
                     built.append((c, recipients, b))
             except Exception as e:  # one bad match shouldn't stop the others
@@ -102,7 +102,7 @@ def main():
                 print(f"ERROR {errors[-1]}", file=sys.stderr)
         if not args.match:  # two or more new results for someone: a summary picture first
             for u in users:
-                new = [(c, b) for c, rec, b in built if u in rec and not b["chats"][u["chat_id"]].get("report")]
+                new = [(c, b) for c, rec, b in built if u in rec and not ledger.has(c["key"], u["chat_id"], "report")]
                 if len(new) >= 2:
                     try:
                         send_digest(u, new, cfg, args.dry_run)
@@ -111,12 +111,11 @@ def main():
                               file=sys.stderr)
         keys = [card_order(x, built) for x in built]  # the full cards follow the digest's order
         built = [x for _, x in sorted(zip(keys, built), key=lambda kx: kx[0])]
-        for c, recipients, b in built:
-            try:
-                deliver(b, c, recipients, cfg, persist, args.dry_run)
-            except Exception as e:
-                errors.append(f"{c['key']}: {type(e).__name__}: {e}")
-                print(f"ERROR {errors[-1]}", file=sys.stderr)
+        try:
+            deliver(built, users, cfg, ledger, persist, force, args.dry_run)
+        except Exception as e:
+            errors.append(f"delivery: {type(e).__name__}: {e}")
+            print(f"ERROR {errors[-1]}", file=sys.stderr)
     finally:
         persist()
         if not args.dry_run:

@@ -1,6 +1,7 @@
 // Starting GitHub Actions runs: the morning reports, /report, and redrawing pictures.
 
 import { isOwner, limits } from "./db.js";
+import { delivered } from "./deliveries.js";
 import { UA, fixtures, fotmobTeam } from "./fotmob.js";
 import { expectedPictures, storedImages, tablesMatch } from "./pictures.js";
 import { DAY, startOfDay, toMin } from "./util.js";
@@ -18,6 +19,12 @@ export async function maybeStartRun(env, now = Date.now(), dispatch = true) {
   const { results: follows } = await env.DB.prepare("SELECT chat_id, fotmob FROM follows").all();
   const { results: rows } = await env.DB.prepare("SELECT key, value FROM state WHERE t >= ?").bind(now - 3 * DAY).all();
   const state = Object.fromEntries(rows.map((r) => [r.key, JSON.parse(r.value)]));
+  const sent = await delivered(env, now - 3 * DAY); // the ledger; state.chats is from before it
+  const teamPages = new Map(); // each team fetched once, however many people follow it
+  const teamPage = (id) => {
+    if (!teamPages.has(id)) teamPages.set(id, fotmobTeam(id).catch(() => null));
+    return teamPages.get(id);
+  };
   const pending = [];
   for (const u of users) {
     const teams = follows.filter((f) => f.chat_id === u.chat_id).map((f) => f.fotmob);
@@ -26,14 +33,15 @@ export async function maybeStartRun(env, now = Date.now(), dispatch = true) {
       const start = day + toMin(u.window_start) * 60e3, end = day + toMin(u.window_end) * 60e3;
       if (!(start + FINISH_AFTER <= now && now < end + 5 * 3600e3)) continue;
       for (const id of teams) {
-        const d = await fotmobTeam(id).catch(() => null);
+        const d = await teamPage(id);
         if (!d) { pending.push(`${u.chat_id}: FotMob unreachable for ${id}`); continue; }
         for (const f of fixtures(d)) {
           const ko = Date.parse(f.status?.utcTime);
           if (f.status?.cancelled || !(start <= ko && ko < end)) continue;
           if (!f.status?.finished && now - ko < 4 * 3600e3) continue; // still playing: nothing to send yet
-          const st = state[matchKey(ko, f.id)] || {};
-          const got = st.chats?.[u.chat_id] || {};
+          const key = matchKey(ko, f.id), st = state[key] || {};
+          const old = st.chats?.[u.chat_id] || {}, ledger = sent[key]?.[u.chat_id] || {};
+          const got = { report: old.report || ledger.report, link: old.link || ledger.link, videos: [...(old.videos || []), ...(ledger.videos || [])] };
           // a video may still come after the report and link: keep checking until it's sent
           const waitVideo = st.expect_video && now - ko < VIDEO_WAIT;
           if (!(got.report && ((got.videos || []).length || (got.link && !waitVideo)))) pending.push(`${u.chat_id}: ${f.home.name} v ${f.away.name}`);

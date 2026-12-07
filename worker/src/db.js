@@ -23,6 +23,20 @@ export const MIGRATIONS = [
   { id: 3, name: "images.sig", sql: ["ALTER TABLE images ADD COLUMN sig TEXT"] },
   // step waiting for typed text: team / tz (":s" = a single choice, not the full set-up)
   { id: 4, name: "users.onboard", sql: ["ALTER TABLE users ADD COLUMN onboard TEXT"] },
+  // what each chat was sent, one row per (match, chat, kind, item) so nothing is sent twice
+  // (deliveries.js), filled from the per-match state bot.py kept until now
+  {
+    id: 5, name: "deliveries", sql: [
+      `CREATE TABLE IF NOT EXISTS deliveries (match_key TEXT NOT NULL, chat_id TEXT NOT NULL, kind TEXT NOT NULL, item TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, error TEXT, kickoff INTEGER NOT NULL, t INTEGER NOT NULL, PRIMARY KEY (match_key, chat_id, kind, item))`,
+      "CREATE INDEX IF NOT EXISTS deliveries_kickoff ON deliveries (kickoff)",
+      ...["report", "link"].map((kind) => `INSERT OR IGNORE INTO deliveries (match_key, chat_id, kind, item, status, attempts, kickoff, t)
+        SELECT s.key, c.key, '${kind}', '', 'sent', 1, s.t, s.t FROM state s, json_each(s.value, '$.chats') c
+        WHERE s.key NOT LIKE '\\_%' ESCAPE '\\' AND json_valid(s.value) AND json_extract(c.value, '$.${kind}') = 1`),
+      `INSERT OR IGNORE INTO deliveries (match_key, chat_id, kind, item, status, attempts, kickoff, t)
+        SELECT s.key, c.key, 'video', v.value, 'sent', 1, s.t, s.t FROM state s, json_each(s.value, '$.chats') c, json_each(c.value, '$.videos') v
+        WHERE s.key NOT LIKE '\\_%' ESCAPE '\\' AND json_valid(s.value)`,
+    ],
+  },
 ];
 
 const DONE_ALREADY = /duplicate column|already exists/i;

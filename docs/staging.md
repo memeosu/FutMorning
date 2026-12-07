@@ -13,6 +13,11 @@ It runs the same GitHub workflow as the real bot. The staging Worker asks for it
    npx wrangler d1 create football-report-staging
    ```
    Copy the `database_id` it prints into `[[env.staging.d1_databases]]` in `worker/wrangler.toml`.
+   And its delivery queues (free):
+   ```
+   npx wrangler queues create football-report-staging-deliveries
+   npx wrangler queues create football-report-staging-deliveries-dlq
+   ```
 
 3. **Its secrets.** In `worker/`, for each of these run `npx wrangler secret put <NAME> --env staging` and paste the value:
    - `TELEGRAM_BOT_TOKEN`: the staging bot's token

@@ -32,6 +32,10 @@ if ((Get-Content wrangler.toml -Raw) -match "REPLACE_WITH_D1_ID") {
     [IO.File]::WriteAllText("$PSScriptRoot\wrangler.toml", ((Get-Content wrangler.toml -Raw) -replace "REPLACE_WITH_D1_ID", $id))
     Write-Host "database $id"
 } else { Write-Host "already set up" }
+# the delivery queue and its dead-letter queue ("already exists" when run again)
+foreach ($q in "football-report-deliveries", "football-report-deliveries-dlq") {
+    npx wrangler queues create $q *> $null
+}
 
 Step 4 "Deploying the worker..."
 $out = npx wrangler deploy 2>&1 | Tee-Object -Variable log | Out-String

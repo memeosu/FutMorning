@@ -14,7 +14,7 @@ test("migrations are numbered 1, 2, 3... with nothing skipped", () => {
 test("a new database gets every table and column", async () => {
   const env = makeEnv();
   await ensureSchema(env);
-  assert.deepEqual(env.DB.tables(), ["channels", "follows", "images", "messages", "schema_migrations", "state", "users"]);
+  assert.deepEqual(env.DB.tables(), ["channels", "deliveries", "follows", "images", "messages", "schema_migrations", "state", "users"]);
   assert.ok(env.DB.columns("follows").includes("pos"));
   assert.ok(env.DB.columns("images").includes("sig"));
   assert.ok(env.DB.columns("users").includes("onboard"));
@@ -28,6 +28,23 @@ test("a database from before schema_migrations is adopted as it is", async () =>
   await ensureSchema(env);
   assert.deepEqual(await recorded(env), ALL);
   assert.equal((await env.DB.prepare("SELECT name FROM users WHERE chat_id = '7'").first()).name, "Sam");
+});
+
+test("what bot.py kept per match is copied into the deliveries ledger", async () => {
+  const env = makeEnv();
+  await legacySchema(env, SCHEMA);
+  const st = { kickoff: "2026-11-29T20:00:00+00:00", files: {}, chats: { 7: { report: true, link: true }, 8: { report: true, videos: ["https://v/1"] }, 9: {} } };
+  await env.DB.prepare("INSERT INTO state (key, value, t) VALUES (?, ?, ?)").bind("20261129T2000-4002", JSON.stringify(st), Date.parse(st.kickoff)).run();
+  await env.DB.prepare("INSERT INTO state (key, value, t) VALUES ('_pictures', '{}', 1)").run();
+  await ensureSchema(env);
+  const rows = (await env.DB.prepare("SELECT chat_id, kind, item, status, kickoff FROM deliveries ORDER BY chat_id, kind").all()).results.map((r) => ({ ...r }));
+  const ko = Date.parse(st.kickoff);
+  assert.deepEqual(rows, [
+    { chat_id: "7", kind: "link", item: "", status: "sent", kickoff: ko },
+    { chat_id: "7", kind: "report", item: "", status: "sent", kickoff: ko },
+    { chat_id: "8", kind: "report", item: "", status: "sent", kickoff: ko },
+    { chat_id: "8", kind: "video", item: "https://v/1", status: "sent", kickoff: ko },
+  ]);
 });
 
 // The same database seen by another Worker instance, which hasn't checked it yet

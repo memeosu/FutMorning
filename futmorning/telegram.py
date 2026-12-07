@@ -34,6 +34,34 @@ def photo_ids(result):
     return [m["photo"][-1]["file_id"] for m in msgs if isinstance(m, dict) and m.get("photo")]
 
 
+def album_calls(chat, file_ids, caption):
+    """The Telegram call that sends already-uploaded photos (by file id) as one album."""
+    if len(file_ids) == 1:
+        return [{"method": "sendPhoto", "body": {"chat_id": chat, "photo": file_ids[0], "caption": caption, "parse_mode": "HTML"}}]
+    media = [{"type": "photo", "media": fid} for fid in file_ids]
+    media[0].update(caption=caption, parse_mode="HTML")
+    return [{"method": "sendMediaGroup", "body": {"chat_id": chat, "media": media}}]
+
+
+def text_calls(chat, text):
+    return [{"method": "sendMessage", "body": {"chat_id": chat, "text": chunk, "parse_mode": "HTML",
+                                              "link_preview_options": {"is_disabled": False}}}
+            for chunk in split_message(text)]
+
+
+def video_calls(chat, file_id, caption):
+    return [{"method": "sendVideo", "body": {"chat_id": chat, "video": file_id, "caption": caption,
+                                            "parse_mode": "HTML", "supports_streaming": True}}]
+
+
+def send_calls(calls):
+    """Make calls built by album_calls / text_calls / video_calls; returns the last result."""
+    resp = None
+    for call in calls:
+        resp = tg_json(call["method"], **call["body"])
+    return resp
+
+
 def send_album(images, caption, chat, dry, file_ids=None):
     """images: [(filename, png)] -> one Telegram album, caption on the first.
     With file_ids (from an earlier upload of the same images) nothing is uploaded.
@@ -46,12 +74,7 @@ def send_album(images, caption, chat, dry, file_ids=None):
         print(f"[dry run] album caption for {chat}:\n{caption}\n" + "-" * 40)
         return []
     if file_ids:
-        if len(file_ids) == 1:
-            resp = tg_json("sendPhoto", chat_id=chat, photo=file_ids[0], caption=caption, parse_mode="HTML")
-        else:
-            media = [{"type": "photo", "media": fid} for fid in file_ids]
-            media[0].update(caption=caption, parse_mode="HTML")
-            resp = tg_json("sendMediaGroup", chat_id=chat, media=media)
+        resp = send_calls(album_calls(chat, file_ids, caption))
         return photo_ids(resp["result"]) or file_ids
     media, files = [], []
     for i, (filename, png) in enumerate(images):
@@ -77,7 +100,7 @@ def send_video(video, caption, chat, dry, files):
     files: the match's saved file_ids, updated here."""
     fid = files.get(video["url"])
     if fid and not dry:
-        tg_json("sendVideo", chat_id=chat, video=fid, caption=caption, parse_mode="HTML", supports_streaming=True)
+        send_calls(video_calls(chat, fid, caption))
         return
     with tempfile.TemporaryDirectory() as tmp:
         workdir = Path(tmp)
@@ -151,9 +174,7 @@ def tg_send(text, chat, dry=False):
     if dry:
         print(f"[to {chat}]", text, "\n" + "-" * 40)
         return
-    for chunk in split_message(text):
-        tg_json("sendMessage", chat_id=chat, text=chunk, parse_mode="HTML",
-                link_preview_options={"is_disabled": False})
+    send_calls(text_calls(chat, text))
 
 
 def save_messages():

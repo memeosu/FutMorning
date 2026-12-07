@@ -12,7 +12,7 @@ from .highlights import find_youtube
 from .net import get_json
 from .report import build_report, next_text, report_caption, result_emoji, score_line, youtube_text
 from .store import state_entry
-from .telegram import multipart, redact, send_album, send_video, tg_call, tg_send
+from .telegram import album_calls, multipart, redact, send_album, send_video, text_calls, tg_call, tg_send, video_calls
 from .util import short_team
 
 
@@ -30,47 +30,102 @@ def for_user(m, c, u, cfg):
     return mu
 
 
-def send_report(mu, u, link, dry, st, cache, on_first_sent):
+def report_text(mu, tz):
+    """The text report, when there are no images (FotMob down or drawing failed)."""
+    text = build_report(mu, tz)
+    if next_text(mu, tz):
+        text += "\n\n" + next_text(mu, tz)
+    return text
+
+
+def card_variant(mu, u):
+    """Users who see the same card (same time zone, side and next match) share one upload."""
+    return f"album|{u['tz']}|{int(mu['home']['followed'])}{int(mu['away']['followed'])}|" \
+           f"{(mu.get('next') or {}).get('fotmob_id')}"
+
+
+def card_images(mu, u, key, cache):
+    """The match card + lineups for this variant, drawn once per run; [] if they can't be."""
+    ck = (key, card_variant(mu, u))
+    if ck not in cache:
+        cache[ck] = []
+        if mu.get("raw"):
+            try:
+                from futmorning import render  # needs Pillow; only imported when used
+                cache[ck] = render.render_all(mu, mu["raw"], u["zone"])
+            except Exception as e:
+                print(f"  warning: couldn't draw images, sending text instead: {type(e).__name__}: {e}")
+    return cache[ck]
+
+
+def send_report(mu, u, key, dry, st, cache):
     """Match card + lineups as one album when FotMob data is there; the text
-    report if FotMob is down or drawing the images fails. Users who see the
-    same card (same time zone, side and next match) share one upload."""
+    report if FotMob is down or drawing the images fails."""
     chat, tz = u["chat_id"], u["zone"]
-    variant = f"album|{u['tz']}|{int(mu['home']['followed'])}{int(mu['away']['followed'])}|" \
-              f"{(mu.get('next') or {}).get('fotmob_id')}"
-    caption = report_caption(mu, tz)
+    variant = card_variant(mu, u)
     file_ids = st["files"].get(variant)
-    images = cache.get(variant)
-    if not file_ids and images is None and mu.get("raw"):
-        try:
-            from futmorning import render  # needs Pillow; only imported when used
-            images = cache[variant] = render.render_all(mu, mu["raw"], tz)
-        except Exception as e:
-            print(f"  warning: couldn't draw images, sending text instead: {type(e).__name__}: {e}")
-            images = cache[variant] = []
+    images = [] if file_ids else card_images(mu, u, key, cache)
     if not file_ids and not images:
-        text = build_report(mu, tz)
-        if next_text(mu, tz):
-            text += "\n\n" + next_text(mu, tz)
-        if link:
-            text += "\n\n" + youtube_text(link)
-        tg_send(text, chat, dry)
+        tg_send(report_text(mu, tz), chat, dry)
         return
-    ids = send_album(images or [], caption, chat, dry, file_ids)
+    ids = send_album(images, report_caption(mu, tz), chat, dry, file_ids)
     if ids and not dry:
         st["files"][variant] = ids
-    on_first_sent()  # the score is out: never resend the report after this
-    if link:
-        tg_send(youtube_text(link), chat, dry)
 
 
-def process(c, recipients, cfg, state, persist, force, dry):
+class Step:
+    """One thing to send to one chat: the report, the highlights link, or a video.
+    calls() gives the Telegram calls when it needs no upload (so the queue can send it),
+    else None; send() sends it from here, uploading what's needed."""
+
+    def __init__(self, match, kind, item, what, calls, send):
+        self.match, self.kind, self.item, self.what = match, kind, item, what
+        self.calls, self.send = calls, send
+
+
+def steps_for(u, c, b, cfg, cache, ledger, force):
+    """What this user still needs from this match, in order."""
+    m, st, videos, link, key = b["m"], b["st"], b["videos"], b["link"], c["key"]
+    chat, tz = u["chat_id"], u["zone"]
+    mu = for_user(m, c, u, cfg)
+    steps = []
+    if force or not ledger.has(key, chat, "report"):
+        def report_calls():
+            file_ids = st["files"].get(card_variant(mu, u))
+            if file_ids:
+                return album_calls(chat, file_ids, report_caption(mu, tz))
+            if not card_images(mu, u, key, cache):
+                return text_calls(chat, report_text(mu, tz))
+            return None  # the card still has to be uploaded
+        steps.append(Step(key, "report", "", f"report ({m['source']})", report_calls,
+                          lambda dry: send_report(mu, u, key, dry, st, cache)))
+    if link and (force or not ledger.has(key, chat, "link")):
+        steps.append(Step(key, "link", "", "YouTube link", lambda: text_calls(chat, youtube_text(link)),
+                          lambda dry: tg_send(youtube_text(link), chat, dry)))
+    sent = set() if force else ledger.videos(key, chat)
+    for v in videos:
+        if v["url"] in sent:
+            continue
+        if "highlights" in v["title"].lower():
+            caption = f"🎬 <b>Highlights</b> · {score_line(mu)}"
+        else:  # an individual clip (all_clips mode)
+            caption = f"🎞 {escape(v['title'])}"
+        def calls(v=v, caption=caption):
+            fid = st["files"].get(v["url"])  # uploaded already: anyone else gets it by file id
+            return video_calls(chat, fid, caption) if fid else None
+        steps.append(Step(key, "video", v["url"], f"video: {v['title']}", calls,
+                          lambda dry, v=v, caption=caption: send_video(v, caption, chat, dry, st["files"])))
+    return steps
+
+
+def process(c, recipients, cfg, state, ledger, persist, force, dry):
     """Build the match once, then deliver to each recipient what they haven't had."""
-    b = build_match(c, recipients, cfg, state, force)
+    b = build_match(c, recipients, cfg, state, ledger, force)
     if b:
-        deliver(b, c, recipients, cfg, persist, dry)
+        deliver([(c, recipients, b)], recipients, cfg, ledger, persist, force, dry)
 
 
-def build_match(c, recipients, cfg, state, force):
+def build_match(c, recipients, cfg, state, ledger, force):
     """Fetch the match, its video and highlights link. None if it isn't finished yet."""
     fotmob_ids = {t["fotmob"] for t in c["team_info"] if t.get("fotmob") is not None}
     espn_ids = {str(t["espn"]) for t in c["team_info"] if t.get("espn") is not None}
@@ -98,7 +153,6 @@ def build_match(c, recipients, cfg, state, force):
         print(f"{label}: not finished yet")
         return
     st = state_entry(state, c)
-    chats = {u["chat_id"]: st["chats"].setdefault(u["chat_id"], {}) for u in recipients}
     looking = force or datetime.now(timezone.utc) - m["kickoff"] <= HIGHLIGHT_WAIT
     videos, expect = ([], False)
     if videosrc.sources and looking:
@@ -109,46 +163,52 @@ def build_match(c, recipients, cfg, state, force):
     # a video may still come: a link isn't enough, so the Worker (and the check in main)
     # keep going until each chat has a video or VIDEO_WAIT passes
     st["expect_video"] = bool(expect)
-    want_link = looking and not videos and any(not cs.get("link") for cs in chats.values())
+    want_link = looking and not videos and (force or any(not ledger.has(c["key"], u["chat_id"], "link") for u in recipients))
     link = find_youtube(m, c["team_info"], cfg) if want_link else None
-    return {"m": m, "st": st, "chats": chats, "videos": videos, "link": link, "label": label}
-
-
-def deliver(b, c, recipients, cfg, persist, dry):
-    m, st, chats, videos, link, label = (b[k] for k in ("m", "st", "chats", "videos", "link", "label"))
-    cache = {}
-    for u in recipients:
-        cs, chat = chats[u["chat_id"]], u["chat_id"]
-        try:
-            mu = for_user(m, c, u, cfg)
-            if not cs.get("report"):
-                send_report(mu, u, link, dry, st, cache, on_first_sent=lambda: (cs.update(report=True), persist()))
-                cs["report"] = True
-                cs["link"] = bool(link)
-                persist()  # saved right away, so a later failure can't cause a resend
-                print(f"{label} -> {chat}: report sent ({m['source']})" + (" with YouTube link" if link else ""))
-            elif link and not cs.get("link"):
-                tg_send(youtube_text(link), chat, dry)
-                cs["link"] = True
-                persist()
-                print(f"{label} -> {chat}: YouTube link sent")
-            sent = set(cs.get("videos", []))
-            for v in videos:
-                if v["url"] in sent:
-                    continue
-                if "highlights" in v["title"].lower():
-                    caption = f"🎬 <b>Highlights</b> · {score_line(mu)}"
-                else:  # an individual clip (all_clips mode)
-                    caption = f"🎞 {escape(v['title'])}"
-                send_video(v, caption, chat, dry, st["files"])
-                sent.add(v["url"])
-                cs["videos"] = sorted(sent)
-                persist()
-                print(f"{label} -> {chat}: video sent: {v['title']}")
-        except Exception as e:  # one chat failing (e.g. they blocked the bot) shouldn't stop the rest
-            print(f"  ERROR sending {label} to {chat}: {type(e).__name__}: {redact(str(e))}", file=sys.stderr)
     if not videos and not link:
         print(f"{label}: no video or highlights link yet")
+    return {"m": m, "st": st, "videos": videos, "link": link, "label": label}
+
+
+def deliver(built, users, cfg, ledger, persist, force, dry):
+    """Each user's steps across every built match, in card order. A user whose steps all
+    have file ids (or are text) goes to the Worker's queue; one with something still to
+    upload is sent from here, which gives the next users of the same card its file ids."""
+    cache, queued = {}, []
+    for u in users:
+        steps = [s for c, rec, b in built if u in rec for s in steps_for(u, c, b, cfg, cache, ledger, force)]
+        if not steps:
+            continue
+        if not ledger.offline:
+            calls = [s.calls() for s in steps]
+            if all(x is not None for x in calls):
+                queued.append((u, steps, calls))
+                continue
+        send_direct(u, steps, ledger, persist, force, dry)
+    jobs = [{"chat": u["chat_id"], "steps": [{"match": s.match, "kind": s.kind, "item": s.item, "calls": x}
+                                             for s, x in zip(steps, calls)]} for u, steps, calls in queued]
+    if ledger.queue(jobs, force):
+        for u, steps, _ in queued:
+            print(f"-> {u['chat_id']}: queued " + ", ".join(s.what for s in steps))
+    else:
+        for u, steps, _ in queued:
+            send_direct(u, steps, ledger, persist, force, dry)
+
+
+def send_direct(u, steps, ledger, persist, force, dry):
+    chat = u["chat_id"]
+    for s in steps:
+        if not ledger.claim(s.match, chat, s.kind, s.item, force):
+            continue  # sent (or being sent) already
+        try:
+            s.send(dry)
+        except Exception as e:  # one chat failing (e.g. they blocked the bot) shouldn't stop the rest
+            ledger.done(s.match, chat, s.kind, s.item, ok=False, error=redact(str(e)))
+            print(f"  ERROR sending {s.match} {s.kind} to {chat}: {type(e).__name__}: {redact(str(e))}", file=sys.stderr)
+            return  # the rest for this chat waits for the next run
+        ledger.done(s.match, chat, s.kind, s.item)
+        persist()  # file ids saved right away
+        print(f"{s.match} -> {chat}: {s.what} sent")
 
 
 def user_result(mu):

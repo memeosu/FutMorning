@@ -25,6 +25,25 @@ binding = "DB"
 database_name = "football-report"
 database_id = "8fd53264-c8a2-4b86-885a-ec4676dfebaa"
 
+# What bot.py has uploaded already goes out from here: one job per chat, retried with
+# backoff; after 5 tries it lands on the dead-letter queue, which tells the owner.
+# Created once with: npx wrangler queues create football-report-deliveries (and -dlq)
+[[queues.producers]]
+binding = "DELIVERIES"
+queue = "football-report-deliveries"
+
+[[queues.consumers]]
+queue = "football-report-deliveries"
+max_batch_size = 10
+max_batch_timeout = 2
+max_retries = 5
+dead_letter_queue = "football-report-deliveries-dlq"
+
+[[queues.consumers]]
+queue = "football-report-deliveries-dlq"
+max_batch_size = 10
+max_batch_timeout = 5
+
 # ---------------------------------------------------------------- staging ----
 # A second bot to try changes on before they reach anyone: its own Worker, database
 # and Telegram bot. Set it up once (docs/staging.md), then: npm run deploy:staging
@@ -50,3 +69,19 @@ MAX_REPORTS = "20"
 binding = "DB"
 database_name = "football-report-staging"
 database_id = "971dc120-90f8-428e-9243-24bcbfb26e92"
+
+[[env.staging.queues.producers]]
+binding = "DELIVERIES"
+queue = "football-report-staging-deliveries"
+
+[[env.staging.queues.consumers]]
+queue = "football-report-staging-deliveries"
+max_batch_size = 10
+max_batch_timeout = 2
+max_retries = 5
+dead_letter_queue = "football-report-staging-deliveries-dlq"
+
+[[env.staging.queues.consumers]]
+queue = "football-report-staging-deliveries-dlq"
+max_batch_size = 10
+max_batch_timeout = 5

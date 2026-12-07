@@ -24,11 +24,13 @@ Commands like `/next`, `/last` and `/table` answer at any time; `/next` and `/ta
 
 | Part | Where | Does |
 |---|---|---|
-| `worker/` | Cloudflare Workers (free) | Answers Telegram commands, keeps users, teams and what was sent in a D1 database, clears old messages, and starts the GitHub run when someone's morning is due |
-| `bot.py`, `futmorning/` | GitHub Actions (free) | Draws the cards and the `/next` and `/table` pictures, fetches and shrinks the video, sends everything |
+| `worker/` | Cloudflare Workers (free) | Answers Telegram commands, keeps users, teams and what was sent in a D1 database, clears old messages, starts the GitHub run when someone's morning is due, and sends what's already uploaded from a queue |
+| `bot.py`, `futmorning/` | GitHub Actions (free) | Draws the cards and the `/next` and `/table` pictures, fetches and shrinks the video, and uploads each one to Telegram once |
 | `settings.json` | This repo | Shared settings (below) |
 
-The Worker checks every hour. It starts the workflow only when someone is in their delivery time (as soon as a match in their window has finished, until 5 hours after the window ends) and one of their matches still lacks the report or the video/link. Days without a match use no GitHub minutes at all. Each match is built once; the video is uploaded to Telegram once and sent to every other follower by its Telegram file id, so more friends cost almost nothing.
+The Worker checks every hour. It starts the workflow only when someone is in their delivery time (as soon as a match in their window has finished, until 5 hours after the window ends) and one of their matches still lacks the report or the video/link. Days without a match use no GitHub minutes at all. Each match is built once; each card and video is uploaded to Telegram once and sent to every other follower by its Telegram file id, so more friends cost almost nothing.
+
+Nothing is sent twice. Every send is a row in the `deliveries` table, one per match, chat and kind (report, link, video): it's claimed before it goes out and marked sent or failed after, so a retried or overlapping run skips what's already gone. Followers whose messages need no upload are handed to the Worker's delivery queue (Cloudflare Queues, free), one job per person with their messages in order. The queue sends them within seconds, waits and retries when Telegram says to slow down, and after 5 failed tries puts the job on a dead-letter queue, which marks it failed (the next run tries again) and tells you.
 
 | Data | Gives | Notes |
 |---|---|---|
@@ -121,7 +123,7 @@ Nothing fails silently; you hear about it in two places:
 | Something breaks in | You get |
 |---|---|
 | A report run (GitHub Actions) | A ⚠️ message in your chat with the error, and the run fails (red) on GitHub, which emails you |
-| The Worker: the hourly check, the clean-up, or a Telegram update | A ⚠️ message in your chat with the error, at most once every 6 hours for the same problem |
+| The Worker: the hourly check, the clean-up, a Telegram update, or a queued message that failed every try | A ⚠️ message in your chat with the error, at most once every 6 hours for the same problem |
 
 An expired GitHub token, for example, shows up within the hour as "the hourly check for reports to send failed … GitHub … 401".
 

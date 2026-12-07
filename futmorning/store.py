@@ -30,7 +30,7 @@ _touched = set()  # matches whose state changed this run
 
 
 def load_state():
-    """What each chat was sent, per match (kept by the Worker)."""
+    """Per match: uploaded file ids and whether a video may still come (kept by the Worker)."""
     since = int((datetime.now(timezone.utc) - timedelta(days=4)).timestamp() * 1000)
     return api(f"/api/state?since={since}")["entries"]
 
@@ -42,9 +42,10 @@ def save_state(state):
 
 
 def state_entry(state, c):
-    """Per-match state: what each chat got, and uploaded file_ids to reuse."""
+    """Per-match state: uploaded file_ids to reuse, and whether a video may still come.
+    (What each chat was sent is in the deliveries ledger.)"""
     st = state.setdefault(c["key"], {"kickoff": c["kickoff"].isoformat()})
     _touched.add(c["key"])
-    st.setdefault("chats", {})
+    st.pop("chats", None)  # from before the ledger: migration 5 copied it there
     st.setdefault("files", {})
     return st

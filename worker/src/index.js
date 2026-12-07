@@ -7,17 +7,21 @@
 // Telegram pushes each message to /telegram (a webhook), so replies are instant.
 // The heavy work (images, video) runs on GitHub Actions. The Worker starts it
 // only when someone's morning delivery is due and something is still to send;
-// the run reads users from /api/users, keeps what it sent in /api/state, and
-// reports message ids to /api/messages so they can be cleared.
+// the run reads users from /api/users, claims each send in /api/deliveries (so nothing
+// goes out twice), keeps uploaded file ids in /api/state, and reports message ids to
+// /api/messages so they can be cleared. Whatever is already uploaded it hands back on
+// /api/deliveries/queue, and the Worker's queue consumer sends it, with retries.
 //
 // Secrets: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (owner), WEBHOOK_SECRET, GITHUB_TOKEN, BOT_API_KEY
 // Vars:    GITHUB_REPO, MAX_USERS, MAX_TEAMS, MAX_REPORTS
 // The GitHub token only needs Actions read/write: it starts the workflow.
 // D1:      DB
+// Queues:  DELIVERIES (and its dead-letter queue)
 
 import { alertOwner } from "./alerts.js";
 import { cmdLast, cmdNext, cmdReport, cmdTable, pickAction } from "./commands.js";
 import { MIGRATIONS, SCHEMA, apiUsers, ensureSchema } from "./db.js";
+import { consumeDeadLetters, consumeDeliveries, deliveriesApi, sendJob } from "./deliveries.js";
 import { espnTeamId, fillEspnIds } from "./espn.js";
 import { fotmobMatch, fotmobTeam, jsonAt, searchTeam } from "./fotmob.js";
 import { expectedPictures, leagueTables, nextSig, tableSig, teamTables } from "./pictures.js";
@@ -93,6 +97,7 @@ export default {
           .bind(key, crypto.randomUUID(), String(title).slice(0, 80), Number(pos) || 0, bytes, Date.now(), sig ? String(sig).slice(0, 20000) : null).run();
         return Response.json({ ok: true });
       }
+      if (url.pathname === "/api/deliveries" || url.pathname.startsWith("/api/deliveries/")) return deliveriesApi(request, env, url);
       if (url.pathname === "/api/messages" && request.method === "POST") {
         const { messages = [] } = await request.json();
         await rememberMany(env, messages);
@@ -106,6 +111,14 @@ export default {
     return new Response("football report bot", { status: 200 });
   },
 
+  // DELIVERIES: one job per chat from bot.py, sent here with retries; its dead-letter queue
+  // gets the jobs that failed every try.
+  async queue(batch, env) {
+    await ensureSchema(env);
+    if (batch.queue.endsWith("-dlq")) return consumeDeadLetters(batch, env);
+    return consumeDeliveries(batch, env);
+  },
+
   async scheduled(event, env, ctx) {
     await ensureSchema(env);
     const job = event.cron === "5 * * * *" ? maybeStartRun(env) : clearOld(env).then(() => fillEspnIds(env)).then(() => updateCommands(env));
@@ -114,4 +127,4 @@ export default {
 };
 
 // exported for the local test
-export const _test = { teamTables, nextSig, tableSig, leagueTables, expectedPictures, fotmobTeam, fotmobMatch, jsonAt, cmdNext, cmdLast, cmdTable, cmdReport, pickAction, clearOld, maybeStartRun, maybeRefreshImages, espnTeamId, searchTeam, fillEspnIds, matchKey, findTimezone, shortName, startOfDay, SCHEMA, MIGRATIONS, ensureSchema, alertOwner };
+export const _test = { teamTables, nextSig, tableSig, leagueTables, expectedPictures, fotmobTeam, fotmobMatch, jsonAt, cmdNext, cmdLast, cmdTable, cmdReport, pickAction, clearOld, maybeStartRun, maybeRefreshImages, espnTeamId, searchTeam, fillEspnIds, matchKey, findTimezone, shortName, startOfDay, SCHEMA, MIGRATIONS, ensureSchema, alertOwner, sendJob };

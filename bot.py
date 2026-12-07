@@ -29,6 +29,7 @@ from futmorning import (
     espn,
     fotmob,
     highlights,
+    ledger,
     matches,
     net,
     pictures,
@@ -41,7 +42,7 @@ from futmorning import (
     videosrc,
 )
 
-_MODULES = (net, config, util, fotmob, espn, report, highlights, video, telegram, store, schedule,
+_MODULES = (net, config, util, fotmob, espn, report, highlights, video, telegram, store, ledger, schedule,
             pictures, matches, delivery, cli)
 for _m in _MODULES:
     globals().update({k: v for k, v in vars(_m).items() if not k.startswith("__")})
