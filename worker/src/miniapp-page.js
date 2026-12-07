@@ -32,7 +32,6 @@ export const APP_HTML = String.raw`<!doctype html>
   --line:var(--tg-theme-section-separator-color,rgba(60,60,67,.18));
   --chrome:rgba(249,249,249,.78);
   --fill:rgba(118,118,128,.12);
-  --thumb:#fff;
   --press:rgba(118,118,128,.16);
   --accent:#1f8948;
   --accent-text:#1a7a3f;
@@ -40,7 +39,7 @@ export const APP_HTML = String.raw`<!doctype html>
   --r:10px;
 }
 html[data-scheme=dark]{--bg:var(--tg-theme-secondary-bg-color,#000);--card:var(--tg-theme-section-bg-color,#1c1c1e);--text:var(--tg-theme-text-color,#fff);
-  --chrome:rgba(22,22,24,.78);--fill:rgba(118,118,128,.24);--thumb:#636366;--press:rgba(255,255,255,.08);--accent-text:#4cc47c;--red:#ff453a}
+  --chrome:rgba(22,22,24,.78);--fill:rgba(118,118,128,.24);--press:rgba(255,255,255,.08);--accent-text:#4cc47c;--red:#ff453a}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;overflow:hidden;background:var(--bg)}
 body{margin:0;color:var(--text);font:17px/22px -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,Roboto,"Segoe UI",sans-serif;letter-spacing:-.022em;
@@ -108,10 +107,7 @@ button.row:disabled:active{background:var(--card)}
 .grab{flex:none;width:44px;height:44px;margin:-6px -12px -6px 0;border:0;background:none;color:var(--hint);display:grid;place-items:center;touch-action:none;cursor:grab}
 .grab:active{cursor:grabbing}
 
-.seg{position:relative;display:grid;grid-template-columns:repeat(4,1fr);background:var(--fill);border-radius:9px;padding:2px;margin:10px 16px;touch-action:pan-y}
-.seg .thumb{position:absolute;top:2px;bottom:2px;left:2px;width:calc((100% - 4px)/4);border-radius:7px;background:var(--thumb);box-shadow:0 3px 8px rgba(0,0,0,.12),0 3px 1px rgba(0,0,0,.04)}
-.seg button{position:relative;border:0;background:none;padding:6px 0 5px;font-size:15px;line-height:19px;font-weight:500;border-radius:7px}
-.seg button small{display:block;font-size:11px;line-height:13px;font-weight:400;letter-spacing:.006em;color:var(--hint)}
+.tag{font-size:13px;line-height:18px;color:var(--accent-text);margin-left:8px;white-space:nowrap}
 .pick select{position:absolute;inset:0;opacity:0;width:100%;-webkit-appearance:none;appearance:none;cursor:pointer}
 .pick:has(select:active){background:var(--press)}
 .pick:has(select:focus-visible){outline:2px solid var(--accent);outline-offset:-2px}
@@ -170,7 +166,7 @@ export const APP_JS = String.raw`(function () {
   var M = window.Motion || null;
   var app = document.getElementById("app");
   var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  var state = null, editing = false, editToggled = false, openRow = null, dragging = false, thumbX = null;
+  var state = null, editing = false, editToggled = false, openRow = null, dragging = false, customOpen = false;
   var stack = []; // pages: home first, pushed pages after
 
   if (tg) {
@@ -267,6 +263,17 @@ export const APP_JS = String.raw`(function () {
     i.onerror = function () { i.style.visibility = "hidden"; };
     return i;
   }
+  // times read the way this phone shows them: "1 am" on 12-hour phones, "01:00" on 24-hour ones
+  var H12 = (function () { try { var c = new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions(); return c.hourCycle ? /h1[12]/.test(c.hourCycle) : !!c.hour12; } catch (e) { return false; } })();
+  function hm(t) {
+    var h = Number(String(t).slice(0, 2)), m = String(t).slice(3, 5);
+    if (!H12) return String(t).slice(0, 5);
+    if (h === 0 && m === "00") return "midnight";
+    if (h === 12 && m === "00") return "noon";
+    return (h % 12 || 12) + (m === "00" ? "" : ":" + m) + (h < 12 ? "\u00a0am" : "\u00a0pm");
+  }
+  function cap(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
+  function span(w) { return cap(hm(w.start)) + " to " + hm(w.end); }
   function city(tz) { return String(tz).split("/").pop().replace(/_/g, " "); }
   function deviceZone() { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) { return null; } }
 
@@ -371,7 +378,7 @@ export const APP_JS = String.raw`(function () {
     if (names.length === 1) who = names[0];
     else if (names.length === 2) who = names[0] + " and " + names[1];
     else who = names[0] + ", " + names[1] + " and " + (names.length - 2) + " more";
-    return ["Reports on ", el("b", { text: who }), " by ", el("b", { class: "num", text: s.window.end }), ", " + city(s.tz) + " time."];
+    return ["Reports on ", el("b", { text: who }), " by ", el("b", { class: "num", text: hm(s.window.end) }), ", " + city(s.tz) + " time."];
   }
 
   function homePage() {
@@ -423,30 +430,37 @@ export const APP_JS = String.raw`(function () {
   }
 
   function deliverySection() {
-    var s = state, kids = [];
-    var cur = s.window.start + "-" + s.window.end, at = -1;
-    var seg = el("div", { class: "seg", role: "radiogroup", "aria-label": "Morning window" }, [el("span", { class: "thumb", "aria-hidden": "true" })]);
-    s.windows.forEach(function (w, i) {
-      var key = w.start + "-" + w.end;
-      if (key === cur) at = i;
-      seg.appendChild(el("button", { role: "radio", "aria-checked": key === cur ? "true" : "false", "aria-label": w.start + " to " + w.end,
-        on: { click: function () { if (!seg._dragged) pickWindow(w); } } },
-        [el("span", { class: "num", text: w.start.slice(0, 2) + "–" + w.end.slice(0, 2) }), el("small", { text: key === "01:00-08:00" ? "default" : "\u00a0" })]));
+    var s = state, kids = [], cur = s.window.start + "-" + s.window.end, preset = false;
+    s.windows.forEach(function (w) {
+      var key = w.start + "-" + w.end, on = key === cur;
+      if (on) preset = true;
+      kids.push(el("button", { class: "row", role: "radio", "aria-checked": on ? "true" : "false", on: { click: function () { customOpen = false; pickWindow(w); } } }, [
+        el("span", { class: "body t num" }, [span(w), key === "01:00-08:00" ? el("span", { class: "tag", text: "Recommended" }) : null]),
+        el("span", { style: "width:20px;flex:none;display:grid" }, [on ? icon("check", "check") : null]),
+      ]));
     });
-    seg.setAttribute("data-at", String(at));
-    segDrag(seg, at);
-    kids.push(seg);
-    kids.push(pickRow("Kickoffs from", s.window.start, 0, function (v) { saveWindow(v, s.window.end); }));
-    kids.push(pickRow("Report ready by", s.window.end, 60, function (v) { saveWindow(s.window.start, v); }));
-    kids.push(el("button", { class: "row", "data-key": "tz", on: { click: function () { tick(); push(zonePage()); } } }, [
-      el("span", { class: "body t", text: "Time zone" }),
-      el("span", { class: "v num", text: city(s.tz) + " · " + s.localTime }),
-      icon("right", "chev"),
+    var custom = customOpen || !preset;
+    kids.push(el("button", { class: "row", role: "radio", "aria-checked": preset ? "false" : "true", "aria-expanded": custom ? "true" : "false",
+      on: { click: function () { tick(); customOpen = !custom || !preset; render(); } } }, [
+      el("span", { class: "body t", text: "Other hours" }),
+      preset ? icon(custom ? "down" : "right", "chev") : el("span", { style: "width:20px;flex:none;display:grid" }, [icon("check", "check")]),
     ]));
+    if (custom) {
+      kids.push(pickRow("Kickoffs from", s.window.start, 0, function (v) { saveWindow(v, s.window.end); }));
+      kids.push(pickRow("Report ready by", s.window.end, 60, function (v) { saveWindow(s.window.start, v); }));
+    }
     var lead = s.teams.length ? s.teams[0].name : "your team";
-    var foot = ["If ", el("b", { text: lead }), " kicks off between ", el("b", { class: "num", text: s.window.start }), " and ",
-      el("b", { class: "num", text: s.window.end }), " your time, the card, ratings and highlights are here by ", el("b", { class: "num", text: s.window.end }), "."];
-    return section("Morning report", null, kids, foot);
+    var foot = ["When ", el("b", { text: lead }), " kicks off between ", el("b", { class: "num", text: hm(s.window.start) }), " and ",
+      el("b", { class: "num", text: hm(s.window.end) }), " your time, the card, ratings and highlights are here by ", el("b", { class: "num", text: hm(s.window.end) }), "."];
+    var zone = el("button", { class: "row", "data-key": "tz", on: { click: function () { tick(); push(zonePage()); } } }, [
+      el("span", { class: "body t", text: "Time zone" }),
+      el("span", { class: "v num", text: city(s.tz) + " \u00b7 " + hm(s.localTime) }),
+      icon("right", "chev"),
+    ]);
+    return el("div", {}, [
+      section("Morning report", null, kids, foot),
+      section("Where you are", null, [zone], ["Times above are in this zone."]),
+    ]);
   }
 
   function pickRow(label, value, minMinutes, onPick) {
@@ -455,11 +469,11 @@ export const APP_JS = String.raw`(function () {
       var v = (h < 10 ? "0" : "") + h + ":00";
       if (h * 60 < minMinutes) continue;
       if (v === value) seen = true;
-      sel.appendChild(el("option", { value: v, selected: v === value, text: v }));
+      sel.appendChild(el("option", { value: v, selected: v === value, text: cap(hm(v)) }));
     }
-    if (!seen) sel.insertBefore(el("option", { value: value, selected: true, text: value }), sel.firstChild);
+    if (!seen) sel.insertBefore(el("option", { value: value, selected: true, text: cap(hm(value)) }), sel.firstChild);
     sel.addEventListener("change", function () { onPick(sel.value); });
-    return el("label", { class: "row pick" }, [el("span", { class: "body t", text: label }), el("span", { class: "v num", text: value }), icon("updown", "chev"), sel]);
+    return el("label", { class: "row pick" }, [el("span", { class: "body t", text: label }), el("span", { class: "v num", text: cap(hm(value)) }), icon("updown", "chev"), sel]);
   }
 
   function ownerSection() {
@@ -549,10 +563,10 @@ export const APP_JS = String.raw`(function () {
       kids.push(section("Cities", null, s.zones.map(function (z) {
         var on = z.tz === s.tz;
         return el("button", { class: "row", role: "radio", "aria-checked": on ? "true" : "false", on: { click: function () { pickZone(z, p); } } }, [
-          el("span", { class: "body t", text: z.city }), el("span", { class: "v num", text: z.localTime }),
+          el("span", { class: "body t", text: z.city }), el("span", { class: "v num", text: hm(z.localTime) }),
           el("span", { style: "width:20px;flex:none;display:grid" }, [on ? icon("check", "check") : null]),
         ]);
-      }), s.zones.some(function (z) { return z.tz === s.tz; }) ? null : ["Now: " + city(s.tz) + ", " + s.localTime + "."]));
+      }), s.zones.some(function (z) { return z.tz === s.tz; }) ? null : ["Now: " + city(s.tz) + ", " + hm(s.localTime) + "."]));
       p.body.replaceChildren.apply(p.body, kids);
     };
     p.refresh();
@@ -595,15 +609,6 @@ export const APP_JS = String.raw`(function () {
       root.querySelectorAll(".minus, .grab").forEach(function (n) { anim(n, { opacity: [0, 1], scale: [0.6, 1] }); });
       editToggled = false;
     }
-    var seg = root.querySelector(".seg"), thumb = seg && seg.querySelector(".thumb");
-    if (thumb) {
-      var at = Number(seg.getAttribute("data-at")), w = (seg.clientWidth - 4) / 4, to = Math.max(at, 0) * w;
-      thumb.style.visibility = at < 0 ? "hidden" : "visible";
-      if (at >= 0 && thumbX != null && Math.abs(thumbX - to) > 0.5) { if (M) M.animate(thumb, { x: thumbX }, NOW); anim(thumb, { x: to }); }
-      else if (M) M.animate(thumb, { x: to }, NOW);
-      else thumb.style.transform = "translateX(" + to + "px)";
-      if (at >= 0) thumbX = to;
-    }
   }
 
   // ------------------------------------------------------------- first run --
@@ -622,7 +627,7 @@ export const APP_JS = String.raw`(function () {
     var list = el("div"), query = "", results = null, timer = null, seq = 0;
     p.large.appendChild(el("label", { class: "search" }, [icon("search"), input]));
     p.body.appendChild(list);
-    p.body.appendChild(el("p", { class: "note" }, ["Reports by ", el("b", { class: "num", text: state.window.end }), ", " + city(zone) + " time. You can change teams and times later."]));
+    p.body.appendChild(el("p", { class: "note" }, ["Reports by ", el("b", { class: "num", text: hm(state.window.end) }), ", " + city(zone) + " time. You can change teams and times later."]));
 
     function tile(t) {
       return el("button", { class: "tile" + (picked(t.id) ? " on" : ""), "data-pick": String(t.id), "aria-pressed": picked(t.id) ? "true" : "false", on: { click: function () { toggle(t); } } },
@@ -717,7 +722,7 @@ export const APP_JS = String.raw`(function () {
     var more = el("button", { class: "txt", text: "Change times or teams", on: { click: function () { tick(); setupMode = false; stack = []; render(); } } });
     stack = [];
     app.replaceChildren(el("div", { class: "screen" }, [el("div", { class: "center" }, [m, el("h1", { text: "You’re all set" }),
-      el("p", { text: "Your first report on " + lead + " lands here by " + s.window.end + ", " + city(s.tz) + " time." }), more])]));
+      el("p", { text: "Your first report on " + lead + " lands here by " + hm(s.window.end) + ", " + city(s.tz) + " time." }), more])]));
     anim(m, { scale: [0.6, 1], opacity: [0, 1] }, { type: "spring", bounce: 0.3, visualDuration: 0.4 });
     if (M && !reduce) M.animate(check, { strokeDashoffset: [1, 0] }, { duration: 0.35, delay: 0.18, ease: EASE });
     mainAction = function () { tg.close(); };
@@ -848,43 +853,6 @@ export const APP_JS = String.raw`(function () {
     handle.addEventListener("pointercancel", up);
   }
 
-  // the window selector's thumb can be dragged, like iOS's segmented control
-  function segDrag(seg, at) {
-    seg.addEventListener("pointerdown", function (e) {
-      var btn = e.target.closest("button");
-      var buttons = Array.prototype.slice.call(seg.querySelectorAll("button"));
-      if (!btn || at < 0 || buttons.indexOf(btn) !== at || e.button > 0) return;
-      var thumb = seg.querySelector(".thumb"), w = (seg.clientWidth - 4) / 4, x0 = e.clientX, base = at * w, idx = at, moved = false;
-      seg._dragged = false;
-      try { seg.setPointerCapture(e.pointerId); } catch (err) {}
-      anim(thumb, { scale: 0.95 });
-      function move(ev) {
-        var dx = ev.clientX - x0;
-        if (!moved && Math.abs(dx) < 4) return;
-        moved = seg._dragged = true;
-        var x = base + dx, max = 3 * w;
-        if (x < 0) x = -rubber(-x, w);
-        if (x > max) x = max + rubber(x - max, w);
-        if (M) M.animate(thumb, { x: x }, NOW);
-        thumbX = x;
-        var i = Math.max(0, Math.min(3, Math.round(x / w)));
-        if (i !== idx) { idx = i; tick(); }
-      }
-      function up() {
-        seg.removeEventListener("pointermove", move);
-        seg.removeEventListener("pointerup", up);
-        seg.removeEventListener("pointercancel", up);
-        anim(thumb, { scale: 1, x: idx * w });
-        thumbX = idx * w;
-        if (moved && idx !== at) pickWindow(state.windows[idx], true);
-        setTimeout(function () { seg._dragged = false; }, 0);
-      }
-      seg.addEventListener("pointermove", move);
-      seg.addEventListener("pointerup", up);
-      seg.addEventListener("pointercancel", up);
-    });
-  }
-
   // --------------------------------------------------------------- actions --
 
   function follow(t) {
@@ -924,9 +892,9 @@ export const APP_JS = String.raw`(function () {
     }
     change("order", { ids: teams.map(function (t) { return t.id; }) }, null);
   }
-  function pickWindow(w, dragged) {
-    if (w.start === state.window.start && w.end === state.window.end) return;
-    if (!dragged) tick();
+  function pickWindow(w) {
+    if (w.start === state.window.start && w.end === state.window.end) { render(); return; }
+    tick();
     state.window = { start: w.start, end: w.end };
     render();
     change("window", w, null);
