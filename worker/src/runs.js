@@ -1,0 +1,119 @@
+// Starting GitHub Actions runs: the morning reports, /report, and redrawing pictures.
+
+import { isOwner, limits } from "./db.js";
+import { UA, fixtures, fotmobTeam } from "./fotmob.js";
+import { expectedPictures, storedImages, tablesMatch } from "./pictures.js";
+import { DAY, startOfDay, toMin } from "./util.js";
+
+// Hourly at :05. A run is started only if some user is in their delivery
+// period (from 1h45 after their window opens, until 5 hours after it closes) and
+// one of their teams has a finished match in that window that they haven't fully had yet
+// (report, plus the video or YouTube link). Most hours nothing is started.
+export const FINISH_AFTER = 105 * 60e3; // a match can't be over sooner after kickoff
+
+export const VIDEO_WAIT = 8 * 3600e3; // as in bot.py: how long after kickoff a video may still be on its way
+
+export async function maybeStartRun(env, now = Date.now(), dispatch = true) {
+  const { results: users } = await env.DB.prepare("SELECT * FROM users WHERE status = 'active'").all();
+  const { results: follows } = await env.DB.prepare("SELECT chat_id, fotmob FROM follows").all();
+  const { results: rows } = await env.DB.prepare("SELECT key, value FROM state WHERE t >= ?").bind(now - 3 * DAY).all();
+  const state = Object.fromEntries(rows.map((r) => [r.key, JSON.parse(r.value)]));
+  const pending = [];
+  for (const u of users) {
+    const teams = follows.filter((f) => f.chat_id === u.chat_id).map((f) => f.fotmob);
+    for (const back of [0, 1]) { // today and, for late windows, yesterday
+      const day = startOfDay(now, u.tz) - back * DAY;
+      const start = day + toMin(u.window_start) * 60e3, end = day + toMin(u.window_end) * 60e3;
+      if (!(start + FINISH_AFTER <= now && now < end + 5 * 3600e3)) continue;
+      for (const id of teams) {
+        const d = await fotmobTeam(id).catch(() => null);
+        if (!d) { pending.push(`${u.chat_id}: FotMob unreachable for ${id}`); continue; }
+        for (const f of fixtures(d)) {
+          const ko = Date.parse(f.status?.utcTime);
+          if (f.status?.cancelled || !(start <= ko && ko < end)) continue;
+          if (!f.status?.finished && now - ko < 4 * 3600e3) continue; // still playing: nothing to send yet
+          const st = state[matchKey(ko, f.id)] || {};
+          const got = st.chats?.[u.chat_id] || {};
+          // a video may still come after the report and link: keep checking until it's sent
+          const waitVideo = st.expect_video && now - ko < VIDEO_WAIT;
+          if (!(got.report && ((got.videos || []).length || (got.link && !waitVideo)))) pending.push(`${u.chat_id}: ${f.home.name} v ${f.away.name}`);
+        }
+      }
+    }
+  }
+  if (!pending.length) return { started: false, pending, refreshed: await maybeRefreshImages(env, users, follows, now, dispatch) };
+  console.log("starting run for", pending.join("; "));
+  if (dispatch) {
+    await gh(env, `/actions/workflows/football-report.yml/dispatches`, {
+      method: "POST", body: JSON.stringify({ ref: "main", inputs: {} }),
+    });
+  }
+  return { started: true, pending }; // that run redraws the pictures too
+}
+
+// Someone's /next or /table picture is missing or a day old: a short drawing run,
+// at most every 3 hours (about a minute of GitHub Actions each).
+export async function maybeRefreshImages(env, users, follows, now, dispatch) {
+  // hourly: redraw as soon as anyone's pictures no longer match the live data
+  for (const u of users) {
+    if (!follows.some((f) => f.chat_id === u.chat_id)) continue;
+    const want = await expectedPictures(env, u, true).catch(() => null);
+    if (!want) continue;
+    const next = (await storedImages(env, `next:${u.chat_id}`))[0];
+    const tables = await storedImages(env, `table:${u.chat_id}:%`);
+    if (next?.sig === want.next && tablesMatch(u, tables, want)) continue;
+    console.log("pictures out of date for", u.chat_id);
+    return dispatch ? requestRedraw(env, now) : true;
+  }
+  return false;
+}
+
+// same key bot.py uses: kickoff (UTC) + FotMob match id
+export function matchKey(ms, id) {
+  const iso = new Date(ms).toISOString(); // 2026-11-28T20:00:00.000Z
+  return `${iso.slice(0, 4)}${iso.slice(5, 7)}${iso.slice(8, 10)}T${iso.slice(11, 13)}${iso.slice(14, 16)}-${id}`;
+}
+
+// Start a drawing run for changed pictures (at most one every 5 minutes).
+export async function requestRedraw(env, now = Date.now()) {
+  const last = await env.DB.prepare("SELECT t FROM state WHERE key = '_pictures'").first();
+  if (last && now - last.t < 5 * 60e3) return false;
+  await env.DB.prepare("INSERT OR REPLACE INTO state (key, value, t) VALUES ('_pictures', '{}', ?)").bind(now).run();
+  await gh(env, `/actions/workflows/football-report.yml/dispatches`, {
+    method: "POST", body: JSON.stringify({ ref: "main", inputs: { refresh: "true" } }),
+  });
+  return true;
+}
+
+export async function startReport(env, user, matchId) {
+  if (!/^\d+$/.test(matchId || "")) throw new Error("bad match id");
+  const lim = limits(env);
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: user.tz }).format(new Date());
+  const used = user.reports_day === today ? user.reports_count : 0;
+  if (!isOwner(env, user.chat_id) && used >= lim.reports) {
+    return { ok: false, note: `You've used today's ${lim.reports} report request${lim.reports === 1 ? "" : "s"}. Try again tomorrow.` };
+  }
+  await gh(env, `/actions/workflows/football-report.yml/dispatches`, {
+    method: "POST",
+    body: JSON.stringify({ ref: "main", inputs: { match: String(matchId), chat: String(user.chat_id) } }),
+  });
+  await env.DB.prepare("UPDATE users SET reports_day = ?, reports_count = ? WHERE chat_id = ?").bind(today, used + 1, user.chat_id).run();
+  user.reports_day = today;
+  user.reports_count = used + 1;
+  return { ok: true, note: "Sending the card + highlights (about 2 min)" };
+}
+
+export async function gh(env, path, init = {}) {
+  const r = await fetch(`https://api.github.com/repos/${env.GITHUB_REPO}${path}`, {
+    ...init,
+    headers: {
+      authorization: `Bearer ${env.GITHUB_TOKEN}`,
+      accept: "application/vnd.github+json",
+      "user-agent": UA,
+      "x-github-api-version": "2022-11-28",
+      ...(init.headers || {}),
+    },
+  });
+  if (!r.ok) throw new Error(`GitHub ${init.method || "GET"} ${path.split("?")[0]} returned ${r.status}`);
+  return r.status === 204 ? null : r.json();
+}

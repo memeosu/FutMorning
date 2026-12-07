@@ -1,0 +1,117 @@
+// /settings and /clear.
+
+import { setWindow } from "./commands.js";
+import { getFollows } from "./db.js";
+import { dropImages } from "./pictures.js";
+import { send, tg } from "./telegram.js";
+import { esc } from "./util.js";
+
+export const WINDOWS = ["00:00-08:00", "01:00-08:00", "02:00-09:00", "05:00-11:00"];
+
+export async function settingsView(env, user) {
+  const teams = await getFollows(env, user.chat_id);
+  const text = [
+    "⚙️ <b>Settings</b>",
+    "",
+    "<b>Your teams</b> (the first leads your digest and tables)",
+    ...(teams.length ? teams.map((t, i) => `${i + 1}. ${esc(t.name)}`) : ["None yet: /follow Real Madrid"]),
+    "",
+    `🌅 <b>Morning window</b>: kickoffs ${user.window_start}–${user.window_end}, sent by ${user.window_end}`,
+    `🕐 <b>Time zone</b>: ${esc(user.tz)} (change with <code>/timezone London</code>)`,
+    "",
+    "Add a team with <code>/follow Liverpool</code>.",
+  ].join("\n");
+  const rows = teams.map((t, i) => [
+    ...(i ? [{ text: `⬆️ ${t.name}`, callback_data: `st:up:${t.fotmob}` }] : []),
+    { text: `✖️ ${t.name}`, callback_data: `st:rm:${t.fotmob}` },
+  ]);
+  const current = `${user.window_start}-${user.window_end}`;
+  rows.push(WINDOWS.map((w) => ({ text: (w === current ? "✓ " : "") + w.replace("-", "–"), callback_data: `st:win:${w.replace(/:/g, "")}` })).slice(0, 2));
+  rows.push(WINDOWS.map((w) => ({ text: (w === current ? "✓ " : "") + w.replace("-", "–"), callback_data: `st:win:${w.replace(/:/g, "")}` })).slice(2));
+  rows.push([
+    { text: "🧹 Clear chat", callback_data: "clr:ask" },
+  ]);
+  rows.push([
+    { text: "📅 Next", callback_data: "go:next" },
+    { text: "🏆 Table", callback_data: "go:table" },
+    { text: "🎬 Report", callback_data: "go:report" },
+  ]);
+  return { text, reply_markup: { inline_keyboard: rows } };
+}
+
+export async function cmdSettings(env, user) {
+  const v = await settingsView(env, user);
+  return send(env, user.chat_id, v.text, { reply_markup: v.reply_markup });
+}
+
+export async function settingsAction(env, user, [what, arg, confirm], messageId) {
+  const teams = await getFollows(env, user.chat_id);
+  let note = "";
+  if (what === "up" || what === "rm") {
+    const i = teams.findIndex((t) => String(t.fotmob) === arg);
+    if (i < 0) return "That team isn't in your list any more.";
+    if (what === "up" && i > 0) {
+      [teams[i - 1], teams[i]] = [teams[i], teams[i - 1]];
+      await env.DB.batch(teams.map((t, j) => env.DB.prepare("UPDATE follows SET pos = ? WHERE chat_id = ? AND fotmob = ?").bind(j, user.chat_id, t.fotmob)));
+      note = `${teams[i - 1].name} moved up`;
+    }
+    if (what === "rm") {
+      if (confirm !== "yes") { // ask first: a stray tap shouldn't drop a team
+        await tg(env, "editMessageReplyMarkup", {
+          chat_id: user.chat_id, message_id: messageId,
+          reply_markup: { inline_keyboard: [[
+            { text: `Yes, stop following ${teams[i].name}`, callback_data: `st:rm:${arg}:yes` },
+            { text: "Cancel", callback_data: "st:back" },
+          ]] },
+        });
+        return "";
+      }
+      await env.DB.prepare("DELETE FROM follows WHERE chat_id = ? AND fotmob = ?").bind(user.chat_id, teams[i].fotmob).run();
+      note = `Stopped following ${teams[i].name}`;
+    }
+    await dropImages(env, user.chat_id);
+  } else if (what === "win") {
+    const m = (arg || "").match(/^(\d{2})(\d{2})-(\d{2})(\d{2})$/);
+    if (!m) return "";
+    const start = `${m[1]}:${m[2]}`, end = `${m[3]}:${m[4]}`;
+    await setWindow(env, user, start, end);
+    note = `Morning window ${start}–${end}`;
+  }
+  const v = await settingsView(env, user);
+  await tg(env, "editMessageText", { chat_id: user.chat_id, message_id: messageId, text: v.text, parse_mode: "HTML", reply_markup: v.reply_markup })
+    .catch((e) => { if (!/not modified/i.test(e.message)) throw e; });
+  return note;
+}
+
+// Telegram lets a bot delete messages in a private chat for 48 hours, its own and
+// the user's; every message id is already recorded for the morning clean-up.
+export const CLEAR_CONFIRM = (cancel) => ({ inline_keyboard: [[
+  { text: "🧹 Yes, clear chat", callback_data: "clr:yes" },
+  { text: "Cancel", callback_data: cancel },
+]] });
+
+export async function clearAction(env, user, arg, messageId) {
+  if (arg === "ask") { // from /settings: confirm in place
+    await tg(env, "editMessageReplyMarkup", { chat_id: user.chat_id, message_id: messageId, reply_markup: CLEAR_CONFIRM("st:back") });
+    return "";
+  }
+  if (arg === "no") { // from /clear: drop the question
+    await tg(env, "deleteMessages", { chat_id: user.chat_id, message_ids: [messageId] }).catch(() => {});
+    return "";
+  }
+  if (arg !== "yes") return "";
+  const { results } = await env.DB.prepare("SELECT message_id FROM messages WHERE chat_id = ? AND t > ?")
+    .bind(user.chat_id, Date.now() - 47 * 3600e3).all();
+  const ids = [...new Set([...results.map((r) => r.message_id), messageId])];
+  let failed = 0;
+  for (let i = 0; i < ids.length; i += 100) {
+    try {
+      await tg(env, "deleteMessages", { chat_id: user.chat_id, message_ids: ids.slice(i, i + 100) });
+    } catch (e) {
+      failed++;
+      console.log("clear failed", user.chat_id, e.message);
+    }
+  }
+  await env.DB.prepare("DELETE FROM messages WHERE chat_id = ?").bind(user.chat_id).run();
+  return failed ? "Some messages couldn't be deleted (older than 48 hours?)" : `Cleared ${ids.length} messages`;
+}
