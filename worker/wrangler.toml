@@ -18,3 +18,25 @@ MAX_REPORTS = "5"    # /report requests per person per day (no limit for you)
 binding = "DB"
 database_name = "football-report"
 database_id = "8fd53264-c8a2-4b86-885a-ec4676dfebaa"
+
+# ---------------------------------------------------------------- staging ----
+# A second bot to try changes on before they reach anyone: its own Worker, database
+# and Telegram bot. Set it up once (docs/staging.md), then: npm run deploy:staging
+[env.staging]
+name = "football-report-bot-staging"
+
+[env.staging.triggers]
+crons = ["5 * * * *", "55 * * * *"]
+
+[env.staging.vars]
+GITHUB_REPO = "memeosu/FutMorning"
+DEPLOY_ENV = "staging"   # its runs use the "staging" GitHub environment (its own bot token and Worker)
+GITHUB_REF = "main"      # the branch its runs use: set a branch here to try it on the staging bot
+MAX_USERS = "3"
+MAX_TEAMS = "5"
+MAX_REPORTS = "20"
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "football-report-staging"
+database_id = "00000000-0000-0000-0000-000000000000"   # from: npx wrangler d1 create football-report-staging

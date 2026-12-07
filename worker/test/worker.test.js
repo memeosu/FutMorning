@@ -113,3 +113,18 @@ test("a run waits for a video that's still expected", async () => {
   assert.equal((await _test.maybeStartRun(env, Date.parse("2026-12-03T00:30:00Z"), false)).started, true);
   assert.equal((await _test.maybeStartRun(env, Date.parse("2026-12-03T04:30:00Z"), false)).started, false); // 8 h after kickoff
 });
+
+test("/report starts a run for that match and counts it", async () => {
+  await env.DB.prepare("INSERT INTO users (chat_id, name, status, created) VALUES ('42', 'Sam', 'active', 0)").run();
+  await update(button("42", "report:4003"));
+  assert.deepEqual(net.dispatches(), [{ ref: "main", inputs: { match: "4003", chat: "42" } }]);
+  assert.equal((await env.DB.prepare("SELECT reports_count FROM users WHERE chat_id = '42'").first()).reports_count, 1);
+});
+
+test("a staging Worker starts staging runs, from its own branch", async () => {
+  env.DEPLOY_ENV = "staging";
+  env.GITHUB_REF = "my-branch";
+  await env.DB.prepare("INSERT INTO follows (chat_id, fotmob, name) VALUES (?, 8633, 'Real Madrid')").bind(OWNER).run();
+  await _test.maybeStartRun(env, Date.parse("2026-12-03T00:30:00Z"), true);
+  assert.deepEqual(net.dispatches(), [{ ref: "my-branch", inputs: { target: "staging" } }]);
+});

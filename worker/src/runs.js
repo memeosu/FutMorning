@@ -44,9 +44,7 @@ export async function maybeStartRun(env, now = Date.now(), dispatch = true) {
   if (!pending.length) return { started: false, pending, refreshed: await maybeRefreshImages(env, users, follows, now, dispatch) };
   console.log("starting run for", pending.join("; "));
   if (dispatch) {
-    await gh(env, `/actions/workflows/football-report.yml/dispatches`, {
-      method: "POST", body: JSON.stringify({ ref: "main", inputs: {} }),
-    });
+    await dispatchRun(env);
   }
   return { started: true, pending }; // that run redraws the pictures too
 }
@@ -79,9 +77,7 @@ export async function requestRedraw(env, now = Date.now()) {
   const last = await env.DB.prepare("SELECT t FROM state WHERE key = '_pictures'").first();
   if (last && now - last.t < 5 * 60e3) return false;
   await env.DB.prepare("INSERT OR REPLACE INTO state (key, value, t) VALUES ('_pictures', '{}', ?)").bind(now).run();
-  await gh(env, `/actions/workflows/football-report.yml/dispatches`, {
-    method: "POST", body: JSON.stringify({ ref: "main", inputs: { refresh: "true" } }),
-  });
+  await dispatchRun(env, { refresh: "true" });
   return true;
 }
 
@@ -93,14 +89,21 @@ export async function startReport(env, user, matchId) {
   if (!isOwner(env, user.chat_id) && used >= lim.reports) {
     return { ok: false, note: `You've used today's ${lim.reports} report request${lim.reports === 1 ? "" : "s"}. Try again tomorrow.` };
   }
-  await gh(env, `/actions/workflows/football-report.yml/dispatches`, {
-    method: "POST",
-    body: JSON.stringify({ ref: "main", inputs: { match: String(matchId), chat: String(user.chat_id) } }),
-  });
+  await dispatchRun(env, { match: String(matchId), chat: String(user.chat_id) });
   await env.DB.prepare("UPDATE users SET reports_day = ?, reports_count = ? WHERE chat_id = ?").bind(today, used + 1, user.chat_id).run();
   user.reports_day = today;
   user.reports_count = used + 1;
   return { ok: true, note: "Sending the card + highlights (about 2 min)" };
+}
+
+// Starts the report workflow. A staging Worker (DEPLOY_ENV = "staging") asks for the run to use
+// the staging GitHub environment (its own bot, Worker and chat), and from GITHUB_REF, so a
+// branch can be tried on the staging bot before it's merged. Production sends what it always has.
+export function dispatchRun(env, inputs = {}) {
+  const target = env.DEPLOY_ENV === "staging" ? { target: "staging" } : {};
+  return gh(env, "/actions/workflows/football-report.yml/dispatches", {
+    method: "POST", body: JSON.stringify({ ref: env.GITHUB_REF || "main", inputs: { ...inputs, ...target } }),
+  });
 }
 
 export async function gh(env, path, init = {}) {

@@ -26,17 +26,25 @@ on:
         description: "Print to the log instead of sending to Telegram"
         type: boolean
         default: false
+      target:
+        description: "Which bot: production, or staging (its own bot and Worker; see docs/staging.md)"
+        type: choice
+        options: [production, staging]
+        default: production
 
 permissions:
   contents: read             # the bot never writes to the repo: its state is in the Worker
 
 concurrency:
-  group: football-report
+  group: ${{ inputs.target == 'staging' && 'football-report-staging' || 'football-report' }}
   cancel-in-progress: false
 
 jobs:
   report:
     runs-on: ubuntu-latest   # ffmpeg is installed only when a video needs shrinking
+    # The staging environment's secrets and variables (its bot token, Worker URL and key)
+    # replace the repository's; "production" has none of its own, so the repository's are used.
+    environment: ${{ inputs.target == 'staging' && 'staging' || 'production' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
