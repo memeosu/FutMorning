@@ -29,6 +29,15 @@ const post = (cookie, fields, origin = "https://bot.example") => req("/admin", {
   method: "POST", body: new URLSearchParams(fields), headers: { cookie, origin, "content-type": "application/x-www-form-urlencoded" },
 });
 
+test("the buttons work when the browser sends Origin: null, and still refuse other sites", async () => {
+  const { cookie } = await signIn();
+  const send = (headers) => req("/admin", { method: "POST", body: new URLSearchParams({ action: "signup", mode: "closed" }),
+    headers: { cookie, "content-type": "application/x-www-form-urlencoded", ...headers } });
+  assert.equal((await send({ origin: "null", "sec-fetch-site": "same-origin" })).status, 303);
+  assert.equal((await send({ origin: "null", "sec-fetch-site": "cross-site" })).status, 403);
+  assert.equal((await send({ origin: "null" })).status, 403);
+});
+
 test("without signing in there's nothing to see", async () => {
   const r = await req("/admin");
   assert.equal(r.status, 401);

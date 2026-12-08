@@ -38,9 +38,11 @@ async function signedIn(request, env, now) {
   return ok ? id : null;
 }
 
+// The page sends no referrer, so browsers put "Origin: null" on its own form posts: for that
+// (and no Origin at all) the browser's Sec-Fetch-Site says whether the post came from this site.
 const sameOrigin = (request, url) => {
   const origin = request.headers.get("origin");
-  return origin ? origin === url.origin : request.headers.get("sec-fetch-site") === "same-origin";
+  return origin && origin !== "null" ? origin === url.origin : request.headers.get("sec-fetch-site") === "same-origin";
 };
 
 const HEADERS = {
