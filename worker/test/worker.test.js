@@ -121,6 +121,16 @@ test("a run starts only when a finished match in someone's window still needs se
   assert.deepEqual(r.pending, []);
 });
 
+test("the Worker's own state rows, like its saved address, don't break the hourly check or bot.py", async () => {
+  // a bare address, as saved before the address was stored as JSON
+  await env.DB.prepare("INSERT INTO state (key, value, t) VALUES ('_origin', 'https://football-report-bot.example', ?)")
+    .bind(Date.now() + 3650 * 86400e3).run();
+  await _test.maybeStartRun(env, Date.parse("2026-12-03T00:30:00Z"), false);
+  const res = await api("/api/state?since=0");
+  assert.equal(res.status, 200);
+  assert.deepEqual((await res.json()).entries, {});
+});
+
 test("a run waits for a video that's still expected", async () => {
   await env.DB.prepare("INSERT INTO follows (chat_id, fotmob, name) VALUES (?, 8633, 'Real Madrid')").bind(OWNER).run();
   const waiting = { kickoff: "2026-12-02T20:00:00Z", expect_video: true, chats: { [OWNER]: { report: true, link: true } }, files: {} };

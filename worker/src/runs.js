@@ -18,7 +18,7 @@ export const VIDEO_WAIT = 8 * 3600e3; // as in bot.py: how long after kickoff a 
 export async function maybeStartRun(env, now = Date.now(), dispatch = true) {
   const { results: users } = await env.DB.prepare("SELECT * FROM users WHERE status = 'active'").all();
   const { results: follows } = await env.DB.prepare("SELECT chat_id, fotmob FROM follows").all();
-  const { results: rows } = await env.DB.prepare("SELECT key, value FROM state WHERE t >= ?").bind(now - 3 * DAY).all();
+  const { results: rows } = await env.DB.prepare("SELECT key, value FROM state WHERE t >= ? AND key NOT LIKE '\\_%' ESCAPE '\\'").bind(now - 3 * DAY).all();
   const state = Object.fromEntries(rows.map((r) => [r.key, JSON.parse(r.value)]));
   const sent = await delivered(env, now - 3 * DAY); // the ledger; state.chats is from before it
   const teamPages = new Map(); // each team fetched once, however many people follow it

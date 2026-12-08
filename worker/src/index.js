@@ -103,7 +103,7 @@ async function route(request, env, ctx) {
     if (url.pathname === "/api/users") return Response.json({ users: await apiUsers(env) });
     if (url.pathname === "/api/state" && request.method === "GET") {
       const since = Number(url.searchParams.get("since")) || 0;
-      const { results } = await env.DB.prepare("SELECT key, value FROM state WHERE t >= ?").bind(since).all();
+      const { results } = await env.DB.prepare("SELECT key, value FROM state WHERE t >= ? AND key NOT LIKE '\\_%' ESCAPE '\\'").bind(since).all();
       return Response.json({ entries: Object.fromEntries(results.map((r) => [r.key, JSON.parse(r.value)])) });
     }
     if (url.pathname === "/api/state" && request.method === "POST") {
