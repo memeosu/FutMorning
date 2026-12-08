@@ -172,6 +172,8 @@ For an overview (failed messages, the queue, quotas), open the [admin page](#adm
 bot.py              entry point for the GitHub run (python bot.py --help)
 futmorning/         the bot, one module per job: fotmob, espn, highlights, delivery, telegram, pictures, render...
 worker/src/         the Worker: index.js routes requests; commands, onboarding, settings, runs, pictures, db...
+                    miniapp.js is the Settings app's API, miniapp-page.js its page; vendor/motion.js the bundled Motion
+worker/scripts/     vendor-motion.mjs rebuilds vendor/motion.js
 tests/              bot tests (pytest), and the fixtures both test suites share
 worker/test/        Worker tests (node --test), with D1 on Node's built-in SQLite
 docs/staging.md     a second bot to try changes on first

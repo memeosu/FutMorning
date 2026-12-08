@@ -40,7 +40,7 @@ It runs the same GitHub workflow as the real bot. The staging Worker asks for it
 
    (The real bot's runs use an environment called `production`. GitHub creates it on the first run; it needs nothing in it, as the repository's secrets are used.)
 
-6. Send `/start` to the staging bot and `/follow` a team.
+6. Send `/start` to the staging bot, then tap **Set up in the app** (or pick a team in the chat).
 
 ## Try a change
 
