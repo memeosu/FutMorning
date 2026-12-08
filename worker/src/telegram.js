@@ -53,7 +53,7 @@ export const setMenuButton = (env, origin) => tg(env, "setChatMenuButton", {
 let originSaved = "";
 export async function saveOrigin(env, origin) {
   if (originSaved === origin) return;
-  await env.DB.prepare("INSERT OR REPLACE INTO state (key, value, t) VALUES ('_origin', ?, ?)").bind(origin, Date.now() + 3650 * 86400e3).run();
+  await env.DB.prepare("INSERT OR REPLACE INTO state (key, value, t) VALUES ('_origin', ?, ?)").bind(JSON.stringify(origin), Date.now() + 3650 * 86400e3).run();
   originSaved = origin;
 }
 
@@ -107,13 +107,20 @@ export async function clearOld(env, now = Date.now()) {
   await env.DB.prepare("DELETE FROM state WHERE t < ?").bind(now - 7 * DAY).run();
 }
 
+// Stored as JSON; rows saved before that hold the bare address.
+async function loadOrigin(env) {
+  const v = await env.DB.prepare("SELECT value FROM state WHERE key = '_origin'").first("value");
+  if (!v) return "";
+  try { return JSON.parse(v); } catch { return v; }
+}
+
 // Telegram's command menu, updated once after a deploy that changes it.
 export const COMMANDS_VERSION = "4"; // 4: the Settings menu button opens the Mini App
 
 export async function updateCommands(env) {
   const row = await env.DB.prepare("SELECT value FROM state WHERE key = '_commands'").first();
   if (row?.value === JSON.stringify(COMMANDS_VERSION)) return;
-  const origin = await env.DB.prepare("SELECT value FROM state WHERE key = '_origin'").first("value");
+  const origin = await loadOrigin(env);
   if (!origin) return; // the Worker's address comes with the first Telegram update: try again next hour
   await setMenuButton(env, origin);
   const asList = (cmds) => cmds.map(([command, description]) => ({ command, description }));
