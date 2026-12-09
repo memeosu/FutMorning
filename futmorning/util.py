@@ -45,14 +45,10 @@ def short_team(name, cfg=None):
     return " ".join(words)
 
 
-ARABIC_FOLD = str.maketrans("أإآى", "اايي")
-
-
 def norm(s):
     s = unicodedata.normalize("NFKD", s)
     s = "".join(c for c in s if not unicodedata.combining(c))
-    s = s.translate(ARABIC_FOLD)  # Arabic channels write club names too: أ إ آ -> ا, ى -> ي
-    return re.sub(r"[^a-z0-9\u0621-\u064a ]", " ", s.lower())
+    return re.sub(r"[^a-z0-9 ]", " ", s.lower())
 
 
 def val(v):
