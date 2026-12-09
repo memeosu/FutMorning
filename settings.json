@@ -5,35 +5,69 @@
       "UCWV3obpZVGgJ3j9FVhEjF2Q"
     ]
   },
-  "league_channels": {},
+  "league_channels": {
+    "42": [
+      "UCJUCcJUeh0Cz2xyKwkw5Q1w"
+    ]
+  },
   "short_names": {},
   "aliases": {
     "Barcelona": [
-      "Barca"
+      "Barca",
+      "برشلونة"
     ],
     "Atletico Madrid": [
-      "Atleti"
+      "Atleti",
+      "اتلتيكو مدريد"
     ],
     "Tottenham": [
-      "Spurs"
+      "Spurs",
+      "توتنهام"
     ],
     "Tottenham Hotspur": [
-      "Spurs"
+      "Spurs",
+      "توتنهام"
     ],
     "Manchester United": [
-      "Man Utd"
+      "Man Utd",
+      "مانشستر يونايتد"
     ],
     "Manchester City": [
-      "Man City"
+      "Man City",
+      "مانشستر سيتي"
     ],
     "Paris Saint-Germain": [
-      "PSG"
+      "PSG",
+      "باريس سان جيرمان"
     ],
     "Bayern München": [
-      "Bayern Munich"
+      "Bayern Munich",
+      "بايرن ميونيخ"
     ],
     "Inter": [
-      "Internazionale"
+      "Internazionale",
+      "انتر"
+    ],
+    "Real Madrid": [
+      "ريال مدريد"
+    ],
+    "Liverpool": [
+      "ليفربول"
+    ],
+    "Arsenal": [
+      "ارسنال"
+    ],
+    "Chelsea": [
+      "تشيلسي"
+    ],
+    "Juventus": [
+      "يوفنتوس"
+    ],
+    "Aston Villa": [
+      "استون فيلا"
+    ],
+    "Borussia Dortmund": [
+      "دورتموند"
     ]
   }
 }
