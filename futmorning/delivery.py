@@ -78,9 +78,10 @@ class Step:
     calls() gives the Telegram calls when it needs no upload (so the queue can send it),
     else None; send() sends it from here, uploading what's needed."""
 
-    def __init__(self, match, kind, item, what, calls, send):
+    def __init__(self, match, kind, item, what, calls, send, fallback=None):
         self.match, self.kind, self.item, self.what = match, kind, item, what
         self.calls, self.send = calls, send
+        self.fallback = fallback  # a video that can't be sent hands over to this Step (the YouTube link)
 
 
 def steps_for(u, c, b, cfg, cache, ledger, force):
@@ -99,9 +100,16 @@ def steps_for(u, c, b, cfg, cache, ledger, force):
             return None  # the card still has to be uploaded
         steps.append(Step(key, "report", "", f"report ({m['source']})", report_calls,
                           lambda dry: send_report(mu, u, key, dry, st, cache)))
+    def link_step(lk):
+        return Step(key, "link", "", "YouTube link", lambda: text_calls(chat, youtube_text(lk)),
+                    lambda dry: tg_send(youtube_text(lk), chat, dry))
+
+    def link_instead():
+        lk = b["fallback_link"]()
+        return link_step(lk) if lk else None
+
     if link and (force or not ledger.has(key, chat, "link")):
-        steps.append(Step(key, "link", "", "YouTube link", lambda: text_calls(chat, youtube_text(link)),
-                          lambda dry: tg_send(youtube_text(link), chat, dry)))
+        steps.append(link_step(link))
     sent = set() if force else ledger.videos(key, chat)
     for v in videos:
         if v["url"] in sent:
@@ -114,7 +122,8 @@ def steps_for(u, c, b, cfg, cache, ledger, force):
             fid = st["files"].get(v["url"])  # uploaded already: anyone else gets it by file id
             return video_calls(chat, fid, caption) if fid else None
         steps.append(Step(key, "video", v["url"], f"video: {v['title']}", calls,
-                          lambda dry, v=v, caption=caption: send_video(v, caption, chat, dry, st["files"])))
+                          lambda dry, v=v, caption=caption: send_video(v, caption, chat, dry, st["files"]),
+                          link_instead))
     return steps
 
 
@@ -167,7 +176,19 @@ def build_match(c, recipients, cfg, state, ledger, force):
     link = find_youtube(m, c["team_info"], cfg) if want_link else None
     if not videos and not link:
         print(f"{label}: no video or highlights link yet")
-    return {"m": m, "st": st, "videos": videos, "link": link, "label": label}
+
+    looked = []
+
+    def fallback_link():  # for a video that turns out not to be sendable (e.g. region-restricted)
+        if not looked:
+            try:
+                looked.append(find_youtube(m, c["team_info"], cfg))
+            except Exception as e:
+                print(f"  warning: no YouTube link to fall back on: {type(e).__name__}: {e}")
+                looked.append(None)
+        return looked[0]
+
+    return {"m": m, "st": st, "videos": videos, "link": link, "label": label, "fallback_link": fallback_link}
 
 
 def deliver(built, users, cfg, ledger, persist, force, dry):
@@ -205,10 +226,28 @@ def send_direct(u, steps, ledger, persist, force, dry):
         except Exception as e:  # one chat failing (e.g. they blocked the bot) shouldn't stop the rest
             ledger.done(s.match, chat, s.kind, s.item, ok=False, error=redact(str(e)))
             print(f"  ERROR sending {s.match} {s.kind} to {chat}: {type(e).__name__}: {redact(str(e))}", file=sys.stderr)
+            if s.fallback:
+                send_fallback(s.fallback(), chat, ledger, persist, force, dry)
             return  # the rest for this chat waits for the next run
         ledger.done(s.match, chat, s.kind, s.item)
         persist()  # file ids saved right away
         print(f"{s.match} -> {chat}: {s.what} sent")
+
+
+def send_fallback(s, chat, ledger, persist, force, dry):
+    """What stands in for a video that couldn't be sent: the highlights link, if there is one
+    and this chat hasn't had it."""
+    if not s or not ledger.claim(s.match, chat, s.kind, s.item, force):
+        return
+    try:
+        s.send(dry)
+    except Exception as e:
+        ledger.done(s.match, chat, s.kind, s.item, ok=False, error=redact(str(e)))
+        print(f"  ERROR sending {s.match} {s.kind} to {chat}: {type(e).__name__}: {redact(str(e))}", file=sys.stderr)
+        return
+    ledger.done(s.match, chat, s.kind, s.item)
+    persist()
+    print(f"{s.match} -> {chat}: {s.what} sent (the video couldn't be)")
 
 
 def user_result(mu):

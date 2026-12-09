@@ -230,7 +230,8 @@ def find_youtube(m, teams, cfg):
 YT_SEARCH = "https://www.youtube.com/results"
 
 
-CHANNEL_NOISE = {"fc", "cf", "afc", "sc", "ac", "official", "ea", "sports", "tv", "uefa"}  # uefa: "UEFA Champions League" is the Champions League
+# "uefa" so that "UEFA Champions League" counts as the Champions League
+CHANNEL_NOISE = {"fc", "cf", "afc", "sc", "ac", "official", "ea", "sports", "tv", "uefa"}
 
 
 SEARCH_HL_WORDS = HL_WORDS | {"highlight", "resumo", "sintesi", "zusammenfassung"}
