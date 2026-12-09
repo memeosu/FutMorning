@@ -76,3 +76,8 @@ def test_channel_names(cfg):
     assert bot.official_channel("LALIGA EA SPORTS", "LaLiga")
     assert bot.official_channel("Serie A", "Serie A")
     assert not bot.official_channel("Serie A Fans", "Serie A")
+    # FotMob says "Champions League"; the channel is "UEFA Champions League", and bare "UEFA" is no league
+    assert bot.official_channel("UEFA Champions League", "Champions League")
+    assert bot.official_channel("UEFA Europa League", "Europa League")
+    assert not bot.official_channel("UEFA", "Champions League")
+    assert not bot.official_channel("UEFA Champions League Highlights", "Champions League")
