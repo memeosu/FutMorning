@@ -15,11 +15,18 @@ from .store import api
 from .util import norm, short_team
 
 # words that carry no identity when matching a team name to a video title
-HL_WORDS = {"highlights", "resumen"}
+HL_WORDS = {"highlights", "resumen", "ملخص"}  # "ملخص" is Arabic for summary: beIN SPORTS
 
 
 BAD_WORDS = {"femenino", "women", "womens", "castilla", "juvenil", "u19", "u21", "u23",
              "academy", "baloncesto", "basket", "basketball", "preview", "live"}
+
+
+def title_words(title):
+    """The words of a video title. Arabic glues "and" (و) onto the next word, so a word that
+    starts with it is also kept without it: وبرشلونة -> برشلونة."""
+    words = set(norm(title).split())
+    return words | {w[1:] for w in words if w[0] == "و" and len(w) > 3}
 
 
 def parse_highlights(xml_text, team_names, kickoff_utc, cfg):
@@ -31,7 +38,7 @@ def parse_highlights(xml_text, team_names, kickoff_utc, cfg):
         title = entry.findtext("a:title", "", ns)
         vid = entry.findtext("yt:videoId", "", ns)
         published = datetime.fromisoformat(entry.findtext("a:published", "", ns))
-        words = set(norm(title).split())
+        words = title_words(title)
         if published < kickoff_utc:
             continue
         if not (words & SEARCH_HL_WORDS) or (words & BAD_WORDS):
@@ -333,7 +340,7 @@ def search_youtube(m, teams, cfg, page=None, now=None, clubs=None, league_key=No
                        for b in v.get("ownerBadges", []))
         age = age_seconds(v.get("publishedTimeText", {}).get("simpleText"))
         length = length_seconds(v.get("lengthText", {}).get("simpleText"))
-        words = set(norm(title).split())
+        words = title_words(title)
         if not (verified and v.get("videoId") and age is not None and age <= since and length and length <= 1200):
             continue
         if (words & BAD_WORDS) or not all(words & tok for tok in sides):
