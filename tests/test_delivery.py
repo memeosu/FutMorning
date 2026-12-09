@@ -196,3 +196,24 @@ def test_an_uploaded_video_is_queued_by_file_id(telegram, cfg, worker_with_histo
     assert s["calls"][0]["method"] == "sendVideo" and s["calls"][0]["body"]["video"] == "vid1"
     assert "Highlights" in s["calls"][0]["body"]["caption"]
     assert telegram.calls == []
+
+
+def test_a_video_that_cant_be_sent_falls_back_to_the_youtube_link(telegram, cfg, patch, worker_with_history, monkeypatch):
+    from futmorning import videosrc
+    v = {"url": "https://v/1", "title": "Real Madrid 2-1 Barcelona highlights", "duration": 300}
+
+    class Sources:
+        @staticmethod
+        def videos(m, summary, cfg, force):
+            return [v], False
+    monkeypatch.setattr(videosrc, "sources", Sources)
+
+    def refused(*a, **kw):
+        raise RuntimeError("UEFA video not available here (RESTRICTED)")
+    patch("send_video", refused)
+    w = worker_with_history
+    w.rows[(KEY, "1", "report", "")] = "sent"
+    run([user("1")], cfg, {})
+    assert w.status("1", "link") == "sent"  # the chat still gets the highlights link
+    assert w.rows[(KEY, "1", "video", "https://v/1")] == "failed"  # and the video is tried again next run
+    assert any("youtu.be/x" in str(p) for m, p in telegram.to("1"))
