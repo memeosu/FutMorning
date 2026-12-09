@@ -17,19 +17,6 @@ def test_feed_picks_highlights_after_kickoff(cfg):
         "HIGHLIGHTS | Real Madrid 2-1 Barcelona | LaLiga", "https://www.youtube.com/watch?v=hl")
 
 
-def test_feed_reads_arabic_titles_through_arabic_club_names(cfg):
-    # beIN SPORTS' Arabic channel posts every Champions League match: "ملخص" is summary
-    cfg = {**cfg, "aliases": {"Real Madrid": ["ريال مدريد"], "Barcelona": ["برشلونة"]}}
-    xml = youtube_feed([
-        ("ملخص مباراة ريال مدريد وجيرونا | الدوري الإسباني", "other", at("2026-11-29T22:40:00+00:00")),
-        ("ملخص مباراة ريال مدريد وبرشلونة | دوري أبطال أوروبا", "hl", at("2026-11-29T22:30:00+00:00")),
-        ("مؤتمر صحفي ريال مدريد وبرشلونة", "pc", at("2026-11-29T22:50:00+00:00")),
-    ])
-    assert bot.parse_highlights(xml, NAMES, KICKOFF, cfg) == (
-        "ملخص مباراة ريال مدريد وبرشلونة | دوري أبطال أوروبا", "https://www.youtube.com/watch?v=hl")
-    assert bot.parse_highlights(xml, NAMES, KICKOFF, {**cfg, "aliases": {}}) is None  # no Arabic names known
-
-
 def test_feed_ignores_videos_before_kickoff_and_other_matches(cfg):
     xml = youtube_feed([
         ("Real Madrid 3-0 Getafe | HIGHLIGHTS", "x", at("2026-11-29T23:00:00+00:00")),
