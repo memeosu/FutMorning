@@ -24,7 +24,7 @@ and search (highlights), GitHub API (the Worker starts runs).
 
 | Suite | Command | Framework | Count (2026-12-13) |
 |---|---|---|---|
-| Bot unit/integration | `pytest -q` | pytest, monkeypatched network (`tests/conftest.py` `patch` fixture), fixtures in `tests/fixtures/` and `tests/factories.py` | 78 |
+| Bot unit/integration | `pytest -q` | pytest, monkeypatched network (`tests/conftest.py` `patch` fixture), fixtures in `tests/fixtures/` and `tests/factories.py` | 102 |
 | Bot lint | `ruff check .` | ruff | — |
 | Worker unit/integration | `cd worker && npm test` | `node --test`, D1 on Node's built-in SQLite (`worker/test/helpers.js`), fake `fetch` | 102 |
 | Worker lint | `cd worker && npm run lint` | ESLint 9 flat config | — |
@@ -56,12 +56,13 @@ tests need for `node:sqlite`).
    `highlights.py`, Worker `fotmob.js`).
 4. User-facing commands answering wrongly: Worker `commands.js`, `settings.js`, `onboarding.js`. Commands and
    settings now covered; onboarding partly.
-5. Video fetch and shrink under Telegram's 50 MB limit (`video.py`, needs ffmpeg).
+5. Video fetch and shrink under Telegram's 50 MB limit (`video.py`, needs ffmpeg). Now covered, including
+   one real ffmpeg run (skipped where ffmpeg isn't installed).
 
 ## Coverage snapshot (line %, 2026-12-13, after this pass)
 
-Bot: total 70% → 76%; `matches.py` 13% → 97%, `cli.py` 14% → 93%. Lowest remaining:
-`video.py` 21%, `net.py` 33%, `store.py` 50%, `highlights.py` 52%.
+Bot: total 70% → 79%; `matches.py` 13% → 97%, `cli.py` 14% → 93%, `video.py` 21% → 100%,
+`net.py` 33% → 100%. Lowest remaining: `store.py` 50%, `highlights.py` 52%.
 Worker: total 85% → 94%; `commands.js` 30% → 73%, `settings.js` 19% → 95%. Lowest remaining:
 `espn.js` 61%, `fotmob.js` 68%, `onboarding.js` 74%.
 
