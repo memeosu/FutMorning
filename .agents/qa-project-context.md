@@ -1,0 +1,71 @@
+# QA project context: FutMorning
+
+Read by the QA skills before they ask anything. Facts here were observed in the repository on
+2026-12-13 (commit `9142f68`); anything not observed is listed under Open questions.
+
+## Product
+
+A Telegram bot that sends each approved person the results of the teams they follow, for the
+matches that kicked off in their overnight window: a digest, a match card, a lineups picture and a
+highlights video or YouTube link. Small private user base, approved by the owner.
+
+## Stack
+
+| Part | Language / runtime | Where it runs |
+|---|---|---|
+| `bot.py`, `futmorning/` | Python 3.12 (CI), Pillow | GitHub Actions, `football-report.yml`, started by the Worker |
+| `worker/` | JavaScript (ES modules), Cloudflare Workers, D1, Queues | Cloudflare |
+| `settings.json` | Shared settings | Repository |
+
+External services: Telegram Bot API, FotMob (main data), ESPN (backup data), YouTube RSS, Data API
+and search (highlights), GitHub API (the Worker starts runs).
+
+## Tests and commands
+
+| Suite | Command | Framework | Count (2026-12-13) |
+|---|---|---|---|
+| Bot unit/integration | `pytest -q` | pytest, monkeypatched network (`tests/conftest.py` `patch` fixture), fixtures in `tests/fixtures/` and `tests/factories.py` | 57 |
+| Bot lint | `ruff check .` | ruff | — |
+| Worker unit/integration | `cd worker && npm test` | `node --test`, D1 on Node's built-in SQLite (`worker/test/helpers.js`), fake `fetch` | 73 |
+| Worker lint | `cd worker && npm run lint` | ESLint 9 flat config | — |
+| Worker bundle | `npx wrangler deploy --dry-run --outdir dist [--env staging]` | wrangler | — |
+
+Install: `pip install -r requirements-dev.txt`; `cd worker && npm ci` (Node >= 22.5, which the
+tests need for `node:sqlite`).
+
+## CI/CD
+
+- `.github/workflows/ci.yml`: every PR and push to `main` runs bot lint + tests and Worker lint +
+  tests + bundle. No coverage gate.
+- `.github/workflows/football-report.yml`: the production job itself (manual or Worker dispatch),
+  with `dry_run` and `target: staging` inputs.
+- Worker deploy: `npm run deploy` / `deploy:staging`, by hand.
+
+## Environments
+
+- Local: tests only; every external service is faked.
+- Staging: a separate bot, Worker and D1 database (`docs/staging.md`).
+- Production: the real bot.
+
+## Risk areas (ranked)
+
+1. Wrong people get the wrong matches: window and time zone selection (`schedule.py`,
+   `matches.py`, `cli.py` planning, Worker `runs.js`).
+2. Duplicate or missing sends: the `deliveries` ledger, the queue and the dead-letter path.
+3. Upstream data changes: FotMob/ESPN/YouTube response shapes (`fotmob.py`, `espn.py`,
+   `highlights.py`, Worker `fotmob.js`).
+4. User-facing commands answering wrongly: Worker `commands.js`, `settings.js`, `onboarding.js`.
+5. Video fetch and shrink under Telegram's 50 MB limit (`video.py`, needs ffmpeg).
+
+## Coverage snapshot (line %, 2026-12-13, after this pass)
+
+Bot: total 70% → 72%; `matches.py` 13% → 97%. Lowest remaining: `cli.py` 14%,
+`video.py` 21%, `net.py` 33%, `store.py` 50%, `highlights.py` 52%.
+Worker: lowest remaining: `settings.js` 19%, `commands.js` 39% (was 30%), `fotmob.js` 56%,
+`espn.js` 61%, `onboarding.js` 74%.
+
+## Open questions
+
+- Is a coverage threshold in CI wanted, or only the ratchet "do not go down"?
+- Should the staging bot get a scheduled smoke run (for example, a weekly `dry_run` of
+  `football-report.yml` on staging)?
