@@ -23,7 +23,13 @@ is already covered by `worker/test/miniapp.test.js`.
 **Quality gates.**
 
 - Every PR (exists today): ruff, pytest, ESLint, Worker tests, both bundles.
-- Proposed: a coverage ratchet: CI fails if total line coverage of either part goes down.
+- Coverage floors (a ratchet): CI fails if coverage drops below the floor.
+  - Bot: line coverage, `fail_under` in `pyproject.toml` (78).
+  - Worker: lines, branches and functions, `--test-coverage-*` in `worker/package.json`'s
+    `test:coverage` (91, 81, 81), test files left out.
+  - When a change raises coverage, raise the floor to the new whole number in the same change;
+    never lower it to get a change through. Locally: `coverage run -m pytest && coverage report`,
+    `cd worker && npm run test:coverage`.
 - Before deploying the Worker or changing delivery: a staging run with `dry_run`.
 
 **Rules for new tests.** Fake the network at the module boundary (the `patch` fixture,
@@ -42,7 +48,7 @@ Ordered by risk, then by how little is covered now.
 | 3 | `futmorning/cli.py`: a run of the bot | Who is due now; people without teams left out; a match kicked off before the window or not yet finished waits; a match everyone has is skipped, one missing its link or still expecting a video is not; digest only for two or more new results; one bad match doesn't stop the others; the owner is alerted with the token hidden; `--dry-run`, `--date`, `--match`, `--refresh-images` | **Done**: `tests/test_cli.py`, 21 tests, 19 of 19 planted bugs caught |
 | 4 | Worker `/next`, `/table`, `/follow`, `/unfollow`, `/timezone`, `/window`, `/settings` buttons | Next match with the morning promise only inside the window and only for followed teams; stored picture used when FotMob can't confirm it; tables for ongoing competitions with the club marked; follow picks the senior team, refuses duplicates, keeps the team limit (not for the owner), reuses a known YouTube channel; unfollow by any case; time zone from a city; window parsing and refusals; team order, confirm before dropping, window buttons, clear chat within 47 hours; only active users can press buttons | **Done**: `worker/test/commands.test.js` (22) and `worker/test/settings.test.js` (10), 25 of 25 planted bugs caught |
 | 5 | `video.py`, `net.py` | Under the limit sent as it is; bitrate and 720p/480p from the length; three tries a fifth lower each, then an error; 250 kbps floor; length measured when unknown; ffmpeg installed only on GitHub; probe reading and bad output; a real clip shrunk with the real ffmpeg keeps its length and sound. HTTP errors never show the bot token; query and user agent; download size cap. `net.py` has no retries, so none are tested | **Done**: `tests/test_video.py` (20) and `tests/test_net.py` (4), 20 of 20 planted bugs caught |
-| 6 | CI coverage ratchet | `coverage` for pytest, `--experimental-test-coverage` for Node; fail on a drop | To do (needs a decision) |
+| 6 | CI coverage ratchet | Floors at today's whole numbers; checked to pass now and to fail when a test file is removed (bot 77% < 78, Worker 89% < 91) | **Done**: `pyproject.toml`, `worker/package.json`, `.github/workflows/ci.yml` |
 
 **Out of scope for now:** load (a handful of users), cross-browser (no web UI beyond the Mini
 App), accessibility of the pictures.

@@ -1,4 +1,5 @@
 __pycache__/
+.coverage
 *.pyc
 preview/
 worker/node_modules/

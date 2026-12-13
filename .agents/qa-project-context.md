@@ -36,7 +36,8 @@ tests need for `node:sqlite`).
 ## CI/CD
 
 - `.github/workflows/ci.yml`: every PR and push to `main` runs bot lint + tests and Worker lint +
-  tests + bundle. No coverage gate.
+  tests + bundle. Coverage floors: bot lines 78% (`pyproject.toml`), Worker lines/branches/functions
+  91/81/81% (`worker/package.json` `test:coverage`, Node >= 22.8 for the threshold flags).
 - `.github/workflows/football-report.yml`: the production job itself (manual or Worker dispatch),
   with `dry_run` and `target: staging` inputs.
 - Worker deploy: `npm run deploy` / `deploy:staging`, by hand.
@@ -74,6 +75,5 @@ team page on 2026-12-13), and the Worker's `/next` reads `opponent`.
 
 ## Open questions
 
-- Is a coverage threshold in CI wanted, or only the ratchet "do not go down"?
 - Should the staging bot get a scheduled smoke run (for example, a weekly `dry_run` of
   `football-report.yml` on staging)?

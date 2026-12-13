@@ -12,3 +12,13 @@ known-first-party = ["futmorning", "bot", "factories"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+# CI fails if the bot's line coverage drops below fail_under. When tests raise it,
+# raise fail_under to the new whole number in the same change (docs/qa-plan.md).
+[tool.coverage.run]
+include = ["futmorning/*", "bot.py"]
+
+[tool.coverage.report]
+fail_under = 78
+show_missing = true
+skip_covered = true
