@@ -6,6 +6,7 @@
     "deploy": "wrangler deploy",
     "deploy:staging": "wrangler deploy --env staging",
     "test": "node --test --no-warnings \"test/*.test.js\"",
+    "test:coverage": "node --test --no-warnings --experimental-test-coverage --test-coverage-exclude=\"test/**\" --test-coverage-lines=91 --test-coverage-branches=81 --test-coverage-functions=81 \"test/*.test.js\"",
     "lint": "eslint ."
   },
   "devDependencies": {
