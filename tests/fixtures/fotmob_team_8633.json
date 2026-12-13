@@ -4,6 +4,11 @@
    "fixtures": [
     {
      "id": 4001,
+     "opponent": {
+      "id": 1,
+      "name": "Old Cup Opp",
+      "score": 0
+     },
      "home": {
       "id": 8633,
       "name": "Real Madrid",
@@ -27,6 +32,11 @@
     },
     {
      "id": 4002,
+     "opponent": {
+      "id": 8634,
+      "name": "Barcelona",
+      "score": 0
+     },
      "home": {
       "id": 8633,
       "name": "Real Madrid",
@@ -50,6 +60,11 @@
     },
     {
      "id": 4003,
+     "opponent": {
+      "id": 9875,
+      "name": "Juventus",
+      "score": 1
+     },
      "home": {
       "id": 9875,
       "name": "Juventus",
@@ -73,6 +88,11 @@
     },
     {
      "id": 4004,
+     "opponent": {
+      "id": 8302,
+      "name": "Girona FC",
+      "score": null
+     },
      "home": {
       "id": 8302,
       "name": "Girona FC",
@@ -96,6 +116,11 @@
     },
     {
      "id": 4005,
+     "opponent": {
+      "id": 2,
+      "name": "Olympiacos",
+      "score": null
+     },
      "home": {
       "id": 8633,
       "name": "Real Madrid",
@@ -119,6 +144,11 @@
     },
     {
      "id": 4006,
+     "opponent": {
+      "id": 9906,
+      "name": "Atlético Madrid",
+      "score": null
+     },
      "home": {
       "id": 9906,
       "name": "Atlético Madrid",
@@ -143,6 +173,11 @@
     },
     {
      "id": 4007,
+     "opponent": {
+      "id": 3,
+      "name": "Sevilla",
+      "score": null
+     },
      "home": {
       "id": 8633,
       "name": "Real Madrid",
@@ -166,6 +201,11 @@
     },
     {
      "id": 4008,
+     "opponent": {
+      "id": 3,
+      "name": "Sevilla",
+      "score": null
+     },
      "home": {
       "id": 8633,
       "name": "Real Madrid",

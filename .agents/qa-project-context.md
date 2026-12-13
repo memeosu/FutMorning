@@ -26,7 +26,7 @@ and search (highlights), GitHub API (the Worker starts runs).
 |---|---|---|---|
 | Bot unit/integration | `pytest -q` | pytest, monkeypatched network (`tests/conftest.py` `patch` fixture), fixtures in `tests/fixtures/` and `tests/factories.py` | 78 |
 | Bot lint | `ruff check .` | ruff | — |
-| Worker unit/integration | `cd worker && npm test` | `node --test`, D1 on Node's built-in SQLite (`worker/test/helpers.js`), fake `fetch` | 73 |
+| Worker unit/integration | `cd worker && npm test` | `node --test`, D1 on Node's built-in SQLite (`worker/test/helpers.js`), fake `fetch` | 102 |
 | Worker lint | `cd worker && npm run lint` | ESLint 9 flat config | — |
 | Worker bundle | `npx wrangler deploy --dry-run --outdir dist [--env staging]` | wrangler | — |
 
@@ -54,15 +54,22 @@ tests need for `node:sqlite`).
 2. Duplicate or missing sends: the `deliveries` ledger, the queue and the dead-letter path.
 3. Upstream data changes: FotMob/ESPN/YouTube response shapes (`fotmob.py`, `espn.py`,
    `highlights.py`, Worker `fotmob.js`).
-4. User-facing commands answering wrongly: Worker `commands.js`, `settings.js`, `onboarding.js`.
+4. User-facing commands answering wrongly: Worker `commands.js`, `settings.js`, `onboarding.js`. Commands and
+   settings now covered; onboarding partly.
 5. Video fetch and shrink under Telegram's 50 MB limit (`video.py`, needs ffmpeg).
 
 ## Coverage snapshot (line %, 2026-12-13, after this pass)
 
 Bot: total 70% → 76%; `matches.py` 13% → 97%, `cli.py` 14% → 93%. Lowest remaining:
 `video.py` 21%, `net.py` 33%, `store.py` 50%, `highlights.py` 52%.
-Worker: lowest remaining: `settings.js` 19%, `commands.js` 39% (was 30%), `fotmob.js` 56%,
-`espn.js` 61%, `onboarding.js` 74%.
+Worker: total 85% → 94%; `commands.js` 30% → 73%, `settings.js` 19% → 95%. Lowest remaining:
+`espn.js` 61%, `fotmob.js` 68%, `onboarding.js` 74%.
+
+## Test data
+
+`tests/fixtures/fotmob_team_8633.json` is hand-written and shared by both suites. Keep it in FotMob's
+real shape: its fixtures carry `opponent` as well as `home` and `away` (checked against the live
+team page on 2026-12-13), and the Worker's `/next` reads `opponent`.
 
 ## Open questions
 
