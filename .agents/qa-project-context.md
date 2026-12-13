@@ -24,7 +24,7 @@ and search (highlights), GitHub API (the Worker starts runs).
 
 | Suite | Command | Framework | Count (2026-12-13) |
 |---|---|---|---|
-| Bot unit/integration | `pytest -q` | pytest, monkeypatched network (`tests/conftest.py` `patch` fixture), fixtures in `tests/fixtures/` and `tests/factories.py` | 57 |
+| Bot unit/integration | `pytest -q` | pytest, monkeypatched network (`tests/conftest.py` `patch` fixture), fixtures in `tests/fixtures/` and `tests/factories.py` | 78 |
 | Bot lint | `ruff check .` | ruff | — |
 | Worker unit/integration | `cd worker && npm test` | `node --test`, D1 on Node's built-in SQLite (`worker/test/helpers.js`), fake `fetch` | 73 |
 | Worker lint | `cd worker && npm run lint` | ESLint 9 flat config | — |
@@ -50,7 +50,7 @@ tests need for `node:sqlite`).
 ## Risk areas (ranked)
 
 1. Wrong people get the wrong matches: window and time zone selection (`schedule.py`,
-   `matches.py`, `cli.py` planning, Worker `runs.js`).
+   `matches.py`, `cli.py` planning, Worker `runs.js`). Now covered on the bot side.
 2. Duplicate or missing sends: the `deliveries` ledger, the queue and the dead-letter path.
 3. Upstream data changes: FotMob/ESPN/YouTube response shapes (`fotmob.py`, `espn.py`,
    `highlights.py`, Worker `fotmob.js`).
@@ -59,7 +59,7 @@ tests need for `node:sqlite`).
 
 ## Coverage snapshot (line %, 2026-12-13, after this pass)
 
-Bot: total 70% → 72%; `matches.py` 13% → 97%. Lowest remaining: `cli.py` 14%,
+Bot: total 70% → 76%; `matches.py` 13% → 97%, `cli.py` 14% → 93%. Lowest remaining:
 `video.py` 21%, `net.py` 33%, `store.py` 50%, `highlights.py` 52%.
 Worker: lowest remaining: `settings.js` 19%, `commands.js` 39% (was 30%), `fotmob.js` 56%,
 `espn.js` 61%, `onboarding.js` 74%.
