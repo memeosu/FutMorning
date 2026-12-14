@@ -27,6 +27,12 @@ async function update(u) {
 const message = (chat, text, from = { first_name: "Sam" }) => ({ message: { message_id: 50, chat: { id: Number(chat), type: "private" }, from, text } });
 const button = (chat, data, messageId = 70) => ({ callback_query: { id: "q", data, message: { message_id: messageId, chat: { id: Number(chat) } } } });
 
+test("/api/users gives bot.py the key names it reads", async () => {
+  await env.DB.prepare("INSERT INTO follows (chat_id, fotmob, name, espn) VALUES (?, 8633, 'Real Madrid', 86)").bind(OWNER).run();
+  const { users } = await (await api("/api/users")).json();
+  assert.deepEqual(users.find((u) => u.chat_id === OWNER).teams, [{ name: "Real Madrid", team_id: 8633, backup_team_id: 86, youtube: [] }]);
+});
+
 test("the API needs the key", async () => {
   assert.equal((await api("/api/users", {}, "wrong")).status, 403);
   const { users } = await (await api("/api/users")).json();

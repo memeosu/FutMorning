@@ -107,6 +107,6 @@ export async function apiUsers(env) {
   return users.map((u) => ({
     chat_id: u.chat_id, name: u.name, tz: u.tz, window_start: u.window_start, window_end: u.window_end,
     teams: follows.filter((f) => f.chat_id === u.chat_id)
-      .map((f) => ({ name: f.name, teamId: f.fotmob, backupTeamId: f.espn ?? null, youtube: JSON.parse(f.youtube || "[]") })),
+      .map((f) => ({ name: f.name, team_id: f.fotmob, backup_team_id: f.espn ?? null, youtube: JSON.parse(f.youtube || "[]") })),
   }));
 }
