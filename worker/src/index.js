@@ -26,8 +26,8 @@ import { alertOwner } from "./alerts.js";
 import { cmdLast, cmdNext, cmdReport, cmdTable, pickAction } from "./commands.js";
 import { MIGRATIONS, SCHEMA, apiUsers, ensureSchema } from "./db.js";
 import { consumeDeadLetters, consumeDeliveries, deliveriesApi, sendJob } from "./deliveries.js";
-import { espnTeamId, fillEspnIds } from "./espn.js";
-import { fotmobMatch, fotmobTeam, jsonAt, searchTeam } from "./fotmob.js";
+import { backupTeamId, fillBackupIds } from "./backup.js";
+import { primaryMatch, primaryTeam, jsonAt, searchTeam } from "./primary.js";
 import { expectedPictures, leagueTables, nextSig, tableSig, teamTables } from "./pictures.js";
 import { matchKey, maybeRefreshImages, maybeStartRun } from "./runs.js";
 import { clearOld, rememberMany, saveOrigin, setup, updateCommands } from "./telegram.js";
@@ -61,7 +61,7 @@ export default {
   async scheduled(event, env, ctx) {
     await ensureSchema(env);
     const job = event.cron === "5 * * * *" ? maybeStartRun(env)
-      : clearOld(env).then(() => fillEspnIds(env)).then(() => updateCommands(env)).then(() => pruneIdle(env));
+      : clearOld(env).then(() => fillBackupIds(env)).then(() => updateCommands(env)).then(() => pruneIdle(env));
     ctx.waitUntil(job.catch((e) => alertOwner(env, event.cron === "5 * * * *" ? "the hourly check for reports to send" : "the hourly clean-up", e))
       .finally(() => flushUsage(env)));
   },
@@ -164,4 +164,4 @@ async function route(request, env, ctx) {
 }
 
 // exported for the local test
-export const _test = { teamTables, nextSig, tableSig, leagueTables, expectedPictures, fotmobTeam, fotmobMatch, jsonAt, cmdNext, cmdLast, cmdTable, cmdReport, pickAction, clearOld, maybeStartRun, maybeRefreshImages, espnTeamId, searchTeam, fillEspnIds, matchKey, findTimezone, shortName, startOfDay, SCHEMA, MIGRATIONS, ensureSchema, alertOwner, sendJob, updateCommands };
+export const _test = { teamTables, nextSig, tableSig, leagueTables, expectedPictures, primaryTeam, primaryMatch, jsonAt, cmdNext, cmdLast, cmdTable, cmdReport, pickAction, clearOld, maybeStartRun, maybeRefreshImages, backupTeamId, searchTeam, fillBackupIds, matchKey, findTimezone, shortName, startOfDay, SCHEMA, MIGRATIONS, ensureSchema, alertOwner, sendJob, updateCommands };

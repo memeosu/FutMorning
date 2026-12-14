@@ -4,8 +4,8 @@ import { test } from "node:test";
 import { _test } from "../src/index.js";
 import { fixture } from "./helpers.js";
 
-const team = fixture("fotmob_team_8633.json");
-const golden = fixture("fotmob_team_8633.sigs.json");
+const team = fixture("primary_team_8633.json");
+const golden = fixture("primary_team_8633.sigs.json");
 const now = Date.parse(golden.now);
 
 test("/next fingerprint matches bot.py", () => {

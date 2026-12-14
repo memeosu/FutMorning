@@ -1,7 +1,7 @@
 // The /next and /table pictures, drawn by bot.py and stored here.
 
 import { getFollows } from "./db.js";
-import { fixtures, fotmobTeam } from "./fotmob.js";
+import { fixtures, primaryTeam } from "./primary.js";
 import { remember, tg } from "./telegram.js";
 import { chunk, esc } from "./util.js";
 
@@ -11,7 +11,7 @@ export async function storedImages(env, pattern) {
   return results;
 }
 
-// Picture fingerprints: what /next and each table picture show, computed from live FotMob data.
+// Picture fingerprints: what /next and each table picture show, computed from live primary source data.
 // They must match next_sig/table_sig in bot.py; a picture is only sent while its fingerprint
 // equals the live one, so a picture never shows outdated data.
 export const val = (v) => (v === null || v === undefined ? "" : String(v));
@@ -61,15 +61,15 @@ export function teamTables(d, teamId, now = Date.now()) {
 
 export const tableSig = (key, rows) => key + "#3|" + rows.map((r) => `${val(r.id)}:${val(r.played)}:${val(r.pts)}`).join(",");
 
-// The fingerprints the user's pictures should have now, or null if FotMob can't say.
+// The fingerprints the user's pictures should have now, or null if the primary source can't say.
 export async function expectedPictures(env, user, withTables) {
   const follows = await getFollows(env, user.chat_id);
   if (!follows.length) return null;
-  const datas = await Promise.all(follows.map((f) => fotmobTeam(f.fotmob, withTables))).catch(() => null);
+  const datas = await Promise.all(follows.map((f) => primaryTeam(f.teamId, withTables))).catch(() => null);
   if (!datas) return null;
   const out = { next: nextSig(user, datas), tables: null };
   if (withTables) {
-    const found = follows.map((f, i) => teamTables(datas[i], f.fotmob));
+    const found = follows.map((f, i) => teamTables(datas[i], f.teamId));
     const done = new Set();
     out.tables = [];
     for (const t of [...found.filter((ts) => ts.length).map((ts) => ts[0]), ...found.flatMap((ts) => ts.slice(1))]) {

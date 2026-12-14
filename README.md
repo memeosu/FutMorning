@@ -2,7 +2,7 @@
 
 Your football, delivered to Telegram by breakfast.
 
-I follow Real Madrid from Singapore, so most of their matches kick off somewhere between 1am and 5am my time. I'm asleep for them. Every match day my morning started the same way: open FotMob for the score, scroll through the stats and player ratings, then go digging on YouTube for the highlights. It's my hobby, and it had started to feel like a chore.
+I follow Real Madrid from Singapore, so most of their matches kick off somewhere between 1am and 5am my time. I'm asleep for them. Every match day my morning started the same way: open a football app for the score, scroll through the stats and player ratings, then go digging on YouTube for the highlights. It's my hobby, and it had started to feel like a chore.
 
 So I wrote a script to do it for me. It ran overnight on GitHub while my PC was off, found the Real Madrid match, and had the score, stats and highlights video waiting in Telegram when I woke up. One club, one person, one chat.
 
@@ -14,7 +14,7 @@ Each person follows their own teams, and every morning gets the matches that **k
 
 0. **Overnight digest**, when two or more of your matches finished: one picture of every result, grouped by league in your team order, with WIN/DRAW/LOSS, kickoff time and player of the match. The full cards below follow the same order.
 1. **Match card image**: league-coloured stripe, logos in a glow of each club's colour, score, scorers/red cards/VAR, team stats with comparison bars in the clubs' colours (xG, big chances, shots, passes...), player of the match, next match
-2. **Lineups image**: both teams on a pitch in formation with photos, colour-coded FotMob ratings, goal/assist/card/sub icons, and the substitutes
+2. **Lineups image**: both teams on a pitch in formation with photos, colour-coded player ratings, goal/assist/card/sub icons, and the substitutes
 3. **Highlights video** played right in Telegram, where one is available, shrunk under Telegram's 50 MB limit when needed
 4. **YouTube highlights link** when there's no video for that match. It works for any team you follow: the link comes from the club's own channel, or the league's (Premier League, Serie A...)
 
@@ -34,7 +34,7 @@ Nothing is sent twice. Every send is a row in the `deliveries` table, one per ma
 
 | Data | Gives | Notes |
 |---|---|---|
-| FotMob | The report, fixtures, tables | If it fails, the report comes from a backup source instead (no ratings or xG that day) |
+| Primary data source | The report, fixtures, tables | If it fails, the report comes from a backup source instead (no ratings or xG that day) |
 | YouTube | Highlights link | The official channels of the two clubs and the league, read through their free RSS feeds. See [Highlights links](#highlights-links) |
 
 If a data source fails, a ⚠️ message with the error is sent to you.
@@ -121,7 +121,7 @@ Open the Settings app and tap **Admin dashboard** (only you see it): Telegram vo
 | Sign-up | The mode | Switch between open, approval and closed |
 | Users | Everyone: status, teams, time zone and window, when they joined and were last seen, `/report` use today | Approve, decline, remove, ban, unban |
 | Deliveries | Messages that failed (with Telegram's error) or got stuck when a run died mid-send | Dismiss one, or send a stuck one again |
-| Quotas | Today and the last 7 days: YouTube API units (10,000 a day free), Cloudflare Queues operations (10,000 a day free), FotMob requests, queued Telegram messages, GitHub runs, sign-ups; and GitHub's API limit left this hour | |
+| Quotas | Today and the last 7 days: YouTube API units (10,000 a day free), Cloudflare Queues operations (10,000 a day free), data source requests, queued Telegram messages, GitHub runs, sign-ups; and GitHub's API limit left this hour | |
 | Report runs | The last 5 GitHub runs, with links to their logs | Start a run now |
 
 ## settings.json
@@ -129,8 +129,8 @@ Open the Settings app and tap **Admin dashboard** (only you see it): Telegram vo
 Shared by everyone:
 
 - `all_clips`: `false` sends just the highlights video. `true` also sends individual goal/red-card clips where available.
-- `team_channels`: extra YouTube channels for a team's highlights link, keyed by FotMob team id (the number in `fotmob.com/teams/8633/...`; 8633 is Real Madrid). Optional: official channels are found automatically. To find a channel id: channel page → View source → search `channelId`.
-- `league_channels`: YouTube channels checked for every match in a league, keyed by FotMob league id (`fotmob.com/leagues/87/...`; 87 is LaLiga).
+- `team_channels`: extra YouTube channels for a team's highlights link, keyed by the team id from the primary data source (8633 is Real Madrid). Optional: official channels are found automatically. To find a channel id: channel page → View source → search `channelId`.
+- `league_channels`: YouTube channels checked for every match in a league, keyed by the league id from the primary data source (87 is LaLiga).
 - `aliases`: a YouTube video only counts if its title names both teams. If a channel writes a team differently, add it, e.g. `"Tottenham": ["Spurs"]`.
 - `short_names`: shorter names for the reports, e.g. `"Athletic Club": "Athletic"`.
 
@@ -170,7 +170,7 @@ For an overview (failed messages, the queue, quotas), open the [admin page](#adm
 
 ```
 bot.py              entry point for the GitHub run (python bot.py --help)
-futmorning/         the bot, one module per job: fotmob, espn, highlights, delivery, telegram, pictures, render...
+futmorning/         the bot, one module per job: primary, backup, highlights, delivery, telegram, pictures, render...
 worker/src/         the Worker: index.js routes requests; commands, onboarding, settings, runs, pictures, db...
                     miniapp.js is the Settings app's API, miniapp-page.js its page; vendor/motion.js the bundled Motion
 worker/scripts/     vendor-motion.mjs rebuilds vendor/motion.js
@@ -187,11 +187,11 @@ ruff check . && pytest
 cd worker && npm ci && npm run lint && npm test
 ```
 
-Nothing in the tests touches the network, Telegram or your database: FotMob, ESPN and YouTube data come from small hand-written fixtures in `tests/`.
+Nothing in the tests touches the network, Telegram or your database: the primary and backup sources and YouTube data come from small hand-written fixtures in `tests/`.
 
 Some rules the tests hold the code to:
 
-- **The bot and the Worker compute the same picture fingerprints** (`next_sig`/`table_sig` in `futmorning/pictures.py`, `nextSig`/`tableSig` in `worker/src/pictures.js`). Both are checked against `tests/fixtures/fotmob_team_8633.sigs.json`. Change one, change the other, then the golden file.
+- **The bot and the Worker compute the same picture fingerprints** (`next_sig`/`table_sig` in `futmorning/pictures.py`, `nextSig`/`tableSig` in `worker/src/pictures.js`). Both are checked against `tests/fixtures/primary_team_8633.sigs.json`. Change one, change the other, then the golden file.
 - **Nothing is sent twice.** Each match is built once; each chat's progress is saved as soon as something is sent.
 - **`bot.py` keeps every name it has**, because the private video sources module is handed it in `sources.setup()`.
 - **Database changes are numbered migrations** in `worker/src/db.js`, run once each. Add the next number; never edit one that's been deployed.

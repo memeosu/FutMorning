@@ -17,7 +17,7 @@ highlights video or YouTube link. Small private user base, approved by the owner
 | `worker/` | JavaScript (ES modules), Cloudflare Workers, D1, Queues | Cloudflare |
 | `settings.json` | Shared settings | Repository |
 
-External services: Telegram Bot API, FotMob (main data), ESPN (backup data), YouTube RSS, Data API
+External services: Telegram Bot API, a primary data source and a backup one, YouTube RSS, Data API
 and search (highlights), GitHub API (the Worker starts runs).
 
 ## Tests and commands
@@ -53,8 +53,8 @@ tests need for `node:sqlite`).
 1. Wrong people get the wrong matches: window and time zone selection (`schedule.py`,
    `matches.py`, `cli.py` planning, Worker `runs.js`). Now covered on the bot side.
 2. Duplicate or missing sends: the `deliveries` ledger, the queue and the dead-letter path.
-3. Upstream data changes: FotMob/ESPN/YouTube response shapes (`fotmob.py`, `espn.py`,
-   `highlights.py`, Worker `fotmob.js`).
+3. Upstream data changes: primary/backup source/YouTube response shapes (`primary.py`, `backup.py`,
+   `highlights.py`, Worker `primary.js`).
 4. User-facing commands answering wrongly: Worker `commands.js`, `settings.js`, `onboarding.js`. Commands and
    settings now covered; onboarding partly.
 5. Video fetch and shrink under Telegram's 50 MB limit (`video.py`, needs ffmpeg). Now covered, including
@@ -65,11 +65,11 @@ tests need for `node:sqlite`).
 Bot: total 70% → 79%; `matches.py` 13% → 97%, `cli.py` 14% → 93%, `video.py` 21% → 100%,
 `net.py` 33% → 100%. Lowest remaining: `store.py` 50%, `highlights.py` 52%.
 Worker: total 85% → 94%; `commands.js` 30% → 73%, `settings.js` 19% → 95%. Lowest remaining:
-`espn.js` 61%, `fotmob.js` 68%, `onboarding.js` 74%.
+`backup.js` 61%, `primary.js` 68%, `onboarding.js` 74%.
 
 ## Test data
 
-`tests/fixtures/fotmob_team_8633.json` is hand-written and shared by both suites. Keep it in FotMob's
+`tests/fixtures/primary_team_8633.json` is hand-written and shared by both suites. Keep it in the primary source's
 real shape: its fixtures carry `opponent` as well as `home` and `away` (checked against the live
 team page on 2026-12-13), and the Worker's `/next` reads `opponent`.
 

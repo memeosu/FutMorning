@@ -8,8 +8,8 @@ from datetime import datetime
 import bot
 from factories import load, user
 
-TEAM = load("fotmob_team_8633.json")
-GOLDEN = load("fotmob_team_8633.sigs.json")
+TEAM = load("primary_team_8633.json")
+GOLDEN = load("primary_team_8633.sigs.json")
 NOW = datetime.fromisoformat(GOLDEN["now"].replace("Z", "+00:00"))
 
 
@@ -39,7 +39,7 @@ def test_week_days(cfg):
 def test_user_pictures_raise_when_data_is_missing(cfg, patch):
     def boom(fid):
         raise RuntimeError("HTTP 500")
-    patch("fotmob_team", boom)
+    patch("primary_team", boom)
     try:
         bot.user_pictures(user(), {}, cfg, NOW)
     except RuntimeError as e:

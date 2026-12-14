@@ -4,12 +4,12 @@ The Worker can't draw (Cloudflare's free plan allows ~10 ms per request), so
 this run draws each person's week and league tables and stores them in the
 Worker; /next and /table send them instantly and fall back to text.
 Each picture is stored with a fingerprint of the data it shows (the Worker computes the
-same one from live FotMob data and never sends a picture whose fingerprint differs)."""
+same one from live primary source data and never sends a picture whose fingerprint differs)."""
 import base64
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from .fotmob import fotmob_team
+from .primary import primary_team
 from .schedule import in_window
 from .store import api
 from .util import parse_time, short_team, val
@@ -17,12 +17,12 @@ from .util import parse_time, short_team, val
 
 def team_data(fid, cache):
     if fid not in cache:
-        cache[fid] = fotmob_team(fid)
+        cache[fid] = primary_team(fid)
     return cache[fid]
 
 
 def league_tables(data):
-    """[(key, name, league_id, rows, legend)] for each table in a FotMob team page."""
+    """[(key, name, league_id, rows, legend)] for each table in a primary source team page."""
     out = []
     for entry in data.get("table") or []:
         d = entry.get("data") or {}
@@ -40,9 +40,9 @@ def week_days(u, cache, cfg, now):
     tz, seen, rows = u["zone"], set(), []
     for t in u["teams"]:
         try:
-            data = team_data(t["fotmob"], cache)
+            data = team_data(t["team_id"], cache)
         except Exception as e:
-            print(f"  warning: FotMob team {t['name']} failed: {e}")
+            print(f"  warning: the primary source team {t['name']} failed: {e}")
             continue
         for fx in data.get("fixtures", {}).get("allFixtures", {}).get("fixtures", []):
             st = fx.get("status") or {}
@@ -73,7 +73,7 @@ def next_sig(u, cache, now):
     Must match nextSig() in the Worker."""
     items = {}
     for t in u["teams"]:
-        for fx in team_data(t["fotmob"], cache).get("fixtures", {}).get("allFixtures", {}).get("fixtures", []):
+        for fx in team_data(t["team_id"], cache).get("fixtures", {}).get("allFixtures", {}).get("fixtures", []):
             st = fx.get("status") or {}
             if st.get("finished") or st.get("cancelled") or not st.get("utcTime"):
                 continue
@@ -117,7 +117,7 @@ def user_tables(u, cache):
     now = datetime.now(timezone.utc)
     found, done, out = [], set(), []
     for t in u["teams"]:
-        found.append(team_tables(team_data(t["fotmob"], cache), t["fotmob"], now))
+        found.append(team_tables(team_data(t["team_id"], cache), t["team_id"], now))
     for key, name, league_id, rows, legend in [ts[0] for ts in found if ts] + [x for ts in found for x in ts[1:]]:
         if key not in done:
             done.add(key)
@@ -132,16 +132,16 @@ def user_pictures(u, cache, cfg, now):
     missing = []
     for t in u["teams"]:
         try:
-            team_data(t["fotmob"], cache)
+            team_data(t["team_id"], cache)
         except Exception as e:
             missing.append(f"{t['name']} ({e})")
     if missing:
-        raise RuntimeError("no FotMob data for " + ", ".join(missing) + "; keeping the current pictures")
+        raise RuntimeError("no primary source data for " + ", ".join(missing) + "; keeping the current pictures")
     city = u["tz"].split("/")[-1].replace("_", " ")
     out = [(f"next:{u['chat_id']}", "Coming up", next_sig(u, cache, now), lambda: render.week_image(
         "Coming up", f"Next 7 days · {city} time", week_days(u, cache, cfg, now),
         f"Morning report: kickoffs {u['window_start']}–{u['window_end']}, sent by {u['window_end']}"))]
-    mine = {t["fotmob"] for t in u["teams"]}
+    mine = {t["team_id"] for t in u["teams"]}
     for key, name, league_id, rows, legend in user_tables(u, cache):
         out.append((f"table:{u['chat_id']}:{key}", name, table_sig(key, rows),
                     lambda name=name, league_id=league_id, rows=rows, legend=legend:

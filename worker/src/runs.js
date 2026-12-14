@@ -2,7 +2,7 @@
 
 import { isOwner, limits } from "./db.js";
 import { delivered } from "./deliveries.js";
-import { UA, fixtures, fotmobTeam } from "./fotmob.js";
+import { UA, fixtures, primaryTeam } from "./primary.js";
 import { expectedPictures, storedImages, tablesMatch } from "./pictures.js";
 import { tally } from "./usage.js";
 import { DAY, startOfDay, toMin } from "./util.js";
@@ -23,7 +23,7 @@ export async function maybeStartRun(env, now = Date.now(), dispatch = true) {
   const sent = await delivered(env, now - 3 * DAY); // the ledger; state.chats is from before it
   const teamPages = new Map(); // each team fetched once, however many people follow it
   const teamPage = (id) => {
-    if (!teamPages.has(id)) teamPages.set(id, fotmobTeam(id).catch(() => null));
+    if (!teamPages.has(id)) teamPages.set(id, primaryTeam(id).catch(() => null));
     return teamPages.get(id);
   };
   const pending = [];
@@ -35,7 +35,7 @@ export async function maybeStartRun(env, now = Date.now(), dispatch = true) {
       if (!(start + FINISH_AFTER <= now && now < end + 5 * 3600e3)) continue;
       for (const id of teams) {
         const d = await teamPage(id);
-        if (!d) { pending.push(`${u.chat_id}: FotMob unreachable for ${id}`); continue; }
+        if (!d) { pending.push(`${u.chat_id}: the primary source unreachable for ${id}`); continue; }
         for (const f of fixtures(d)) {
           const ko = Date.parse(f.status?.utcTime);
           if (f.status?.cancelled || !(start <= ko && ko < end)) continue;
@@ -75,7 +75,7 @@ export async function maybeRefreshImages(env, users, follows, now, dispatch) {
   return false;
 }
 
-// same key bot.py uses: kickoff (UTC) + FotMob match id
+// same key bot.py uses: kickoff (UTC) + the primary source match id
 export function matchKey(ms, id) {
   const iso = new Date(ms).toISOString(); // 2026-11-28T20:00:00.000Z
   return `${iso.slice(0, 4)}${iso.slice(5, 7)}${iso.slice(8, 10)}T${iso.slice(11, 13)}${iso.slice(14, 16)}-${id}`;

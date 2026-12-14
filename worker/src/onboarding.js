@@ -3,7 +3,7 @@
 
 import { HIGHLIGHTS, followTeam, setTimezone, setWindow } from "./commands.js";
 import { getFollows } from "./db.js";
-import { searchTeams } from "./fotmob.js";
+import { searchTeams } from "./primary.js";
 import { WINDOWS } from "./settings.js";
 import { appButton, send, tg } from "./telegram.js";
 import { chunk, esc, findTimezone, fmtTime, validTz } from "./util.js";
@@ -43,7 +43,7 @@ export const startOnboarding = async (env, user, greeting = "") => {
 };
 
 export async function teamStep(env, user, solo = false, greeting = "") {
-  const mine = new Set((await getFollows(env, user.chat_id)).map((t) => t.fotmob));
+  const mine = new Set((await getFollows(env, user.chat_id)).map((t) => t.teamId));
   const s = solo ? ":s" : "";
   const rows = chunk(POPULAR.map(([label, id]) => ({ text: (mine.has(id) ? "✓ " : "") + label, callback_data: `ob:t:${id}${s}` })), 2);
   rows.push([{ text: "🔎 Another team", callback_data: `ob:find${s}` }]);

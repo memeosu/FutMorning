@@ -1,5 +1,5 @@
 // Test doubles for the Worker: D1 on Node's built-in SQLite, and a fetch that
-// answers for Telegram, GitHub and FotMob and records every call.
+// answers for Telegram, GitHub and the primary source and records every call.
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
@@ -67,7 +67,7 @@ export function makeEnv(overrides = {}) {
   };
 }
 
-// Replaces globalThis.fetch. teams: {fotmobId: team page data}.
+// Replaces globalThis.fetch. teams: {teamId: team page data}.
 export function fakeFetch({ teams = {}, github = 204 } = {}) {
   const calls = [];
   let n = 0;

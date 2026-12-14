@@ -6,7 +6,7 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS messages (chat_id TEXT NOT NULL, message_id INTEGER NOT NULL, t INTEGER NOT NULL, PRIMARY KEY (chat_id, message_id))`,
   // per match: what each chat was sent and reusable Telegram file ids (written by bot.py)
   `CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL, t INTEGER NOT NULL)`,
-  // official YouTube channels found by bot.py, per club ("team:<fotmob id>") and league ("league:<fotmob id>")
+  // official YouTube channels found by bot.py, per club ("team:<team id>") and league ("league:<league id>")
   `CREATE TABLE IF NOT EXISTS channels (key TEXT PRIMARY KEY, ids TEXT NOT NULL, t INTEGER NOT NULL)`,
   // /next and /table pictures drawn by bot.py ("next:<chat>", "table:<chat>:<league>"), served at /img/<id>.png
   `CREATE TABLE IF NOT EXISTS images (key TEXT PRIMARY KEY, id TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', pos INTEGER NOT NULL DEFAULT 0, png BLOB NOT NULL, t INTEGER NOT NULL)`,
@@ -86,7 +86,7 @@ export const getUser = (env, chat) => env.DB.prepare("SELECT * FROM users WHERE 
 
 export async function getFollows(env, chat) {
   const { results } = await env.DB.prepare("SELECT * FROM follows WHERE chat_id = ? ORDER BY COALESCE(pos, rowid), rowid").bind(String(chat)).all();
-  return results.map((r) => ({ name: r.name, fotmob: r.fotmob, espn: r.espn ?? null, youtube: JSON.parse(r.youtube || "[]") }));
+  return results.map((r) => ({ name: r.name, teamId: r.fotmob, backupTeamId: r.espn ?? null, youtube: JSON.parse(r.youtube || "[]") }));
 }
 
 export async function countUsers(env) {
@@ -107,6 +107,6 @@ export async function apiUsers(env) {
   return users.map((u) => ({
     chat_id: u.chat_id, name: u.name, tz: u.tz, window_start: u.window_start, window_end: u.window_end,
     teams: follows.filter((f) => f.chat_id === u.chat_id)
-      .map((f) => ({ name: f.name, fotmob: f.fotmob, espn: f.espn ?? null, youtube: JSON.parse(f.youtube || "[]") })),
+      .map((f) => ({ name: f.name, teamId: f.fotmob, backupTeamId: f.espn ?? null, youtube: JSON.parse(f.youtube || "[]") })),
   }));
 }

@@ -22,7 +22,7 @@ def load_users():
     for u in users:
         u["chat_id"] = str(u["chat_id"])
         u["zone"] = ZoneInfo(u["tz"])
-        u["ids"] = {t["fotmob"] for t in u["teams"] if t.get("fotmob") is not None}
+        u["ids"] = {t["team_id"] for t in u["teams"] if t.get("team_id") is not None}
     return users
 
 

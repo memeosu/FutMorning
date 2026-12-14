@@ -28,7 +28,7 @@ export async function flushUsage(env, now = Date.now()) {
 export const QUOTAS = [
   { key: "youtube_units", name: "YouTube Data API units", limit: 10000, note: "Google's free daily quota; a search costs 100" },
   { key: "queue_ops", name: "Cloudflare Queues operations", limit: 10000, note: "free plan; about 3 per message (write, read, delete)" },
-  { key: "fotmob", name: "FotMob requests (Worker)", limit: null, note: "no published limit; keep it low" },
+  { key: "primary", name: "Data source requests (Worker)", limit: null, note: "no published limit; keep it low" },
   { key: "telegram", name: "Telegram messages sent by the queue", limit: null, note: "Telegram allows about 30 a second" },
   { key: "github_runs", name: "GitHub runs started", limit: null, note: "free: the repo is public" },
   { key: "signups", name: "New sign-ups", limit: "MAX_SIGNUPS_DAY" },

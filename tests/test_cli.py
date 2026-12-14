@@ -1,6 +1,6 @@
 """A run of bot.py: who is due, what is skipped, and what happens when something fails.
 
-Everything the run reaches outside this module (the Worker, FotMob, Telegram) is replaced;
+Everything the run reaches outside this module (the Worker, the primary source, Telegram) is replaced;
 the planning and the order of the steps are the real code."""
 from datetime import datetime
 
@@ -14,9 +14,9 @@ KO = at("2026-11-29T20:00:00+00:00")  # 04:00 Singapore
 NOW = at("2026-11-30T01:00:00+00:00")  # 09:00 Singapore: an hour after the window, still delivering
 
 
-def match(kickoff=KO, fotmob_id=4002, teams=(REAL,)):
-    return {"kickoff": kickoff, "fotmob_id": fotmob_id, "teams": set(teams),
-            "key": kickoff.strftime("%Y%m%dT%H%M") + f"-{fotmob_id}"}
+def match(kickoff=KO, match_id=4002, teams=(REAL,)):
+    return {"kickoff": kickoff, "match_id": match_id, "teams": set(teams),
+            "key": kickoff.strftime("%Y%m%dT%H%M") + f"-{match_id}"}
 
 
 class Run:
@@ -50,7 +50,7 @@ class Run:
             "find_matches": self._find, "build_match": self._build, "deliver": self._deliver,
             "send_digest": lambda u, items, cfg, dry: self.digests.append((u["chat_id"], [c["key"] for c, _ in items])),
             "tg_send": lambda text, chat, dry=False: self.alerts.append((chat, text)),
-            "fotmob_match": lambda mid: {"general": {"matchTimeUTCDate": KO.isoformat()}},
+            "primary_match": lambda mid: {"general": {"matchTimeUTCDate": KO.isoformat()}},
         }
         for name, value in fakes.items():
             monkeypatch.setattr(cli, name, value)
@@ -65,7 +65,7 @@ class Run:
 
     def _build(self, c, recipients, cfg, state, ledger, force):
         if c["key"] in self.broken:
-            raise ValueError("FotMob sent nonsense")
+            raise ValueError("the primary source sent nonsense")
         self.built.append((c["key"], [u["chat_id"] for u in recipients], force, ledger.offline))
         return {"m": {"league": ""}}
 
@@ -173,7 +173,7 @@ def test_no_digest_for_results_already_reported(env):
 def test_one_bad_match_doesnt_stop_the_others_and_the_run_still_fails(env):
     bad = match(KO + timedelta(hours=1), 4010)
     r = Run(env, [user("1")], [bad, match()], broken={bad["key"]})
-    with pytest.raises(RuntimeError, match=f"{bad['key']}: ValueError: FotMob sent nonsense"):
+    with pytest.raises(RuntimeError, match=f"{bad['key']}: ValueError: the primary source sent nonsense"):
         cli.main()
     assert r.delivered == [([match()["key"]], False)]
     assert r.saved_state == 1  # what was done is kept

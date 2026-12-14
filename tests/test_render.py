@@ -22,9 +22,9 @@ def png_size(data):
 
 
 def test_match_card_and_lineups():
-    from factories import fotmob_match
-    raw = fotmob_match()
-    m = bot.from_fotmob(raw, {REAL})
+    from factories import primary_match
+    raw = primary_match()
+    m = bot.from_primary(raw, {REAL})
     m["short_home"], m["short_away"] = "Real Madrid", "Barcelona"
     out = render.render_all(m, raw, ZoneInfo("Asia/Singapore"))
     assert [name for name, _ in out] == ["match.png", "lineups.png"]
@@ -36,7 +36,7 @@ def test_match_card_and_lineups():
 def test_week_and_table_pictures(cfg):
     from datetime import datetime, timezone
     now = datetime(2026, 12, 7, 12, tzinfo=timezone.utc)
-    team = load("fotmob_team_8633.json")
+    team = load("primary_team_8633.json")
     pics = bot.user_pictures(user(), {8633: team}, cfg, now)
     assert [key for key, *_ in pics] == ["next:1", "table:1:87", "table:1:42-0"]
     for _, _, _, draw in pics:

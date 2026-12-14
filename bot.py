@@ -4,11 +4,11 @@
 For every user of the bot (kept by the Cloudflare Worker in worker/), finds the
 matches of their teams that kicked off inside their morning window (default
 01:00-08:00 their time) and, once each is finished, sends:
-  1. Score, timeline, team stats (xG, big chances...), FotMob player ratings
+  1. Score, timeline, team stats (xG, big chances...), player ratings
   2. The highlights video itself, where a source has one (shrunk to fit Telegram if needed)
   3. The official YouTube highlights link, when there's no video
 
-Data: FotMob (report), ESPN (fixtures, and a stats-only report if FotMob
+Data: the primary source (report), the backup source (fixtures, and a stats-only report if the primary source
 fails), YouTube channel RSS (highlights link). No API keys needed.
 Env vars: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (the owner, gets error alerts),
 BOT_API_URL + BOT_API_KEY (the Worker: users, their teams, what was sent).
@@ -23,16 +23,16 @@ module is handed this module in sources.setup() and uses those names.
 import sys
 
 from futmorning import (
+    backup,
     cli,
     config,
     delivery,
-    espn,
-    fotmob,
     highlights,
     ledger,
     matches,
     net,
     pictures,
+    primary,
     report,
     schedule,
     store,
@@ -42,7 +42,7 @@ from futmorning import (
     videosrc,
 )
 
-_MODULES = (net, config, util, fotmob, espn, report, highlights, video, telegram, store, ledger, schedule,
+_MODULES = (net, config, util, primary, backup, report, highlights, video, telegram, store, ledger, schedule,
             pictures, matches, delivery, cli)
 for _m in _MODULES:
     globals().update({k: v for k, v in vars(_m).items() if not k.startswith("__")})

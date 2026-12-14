@@ -4,7 +4,7 @@ import json
 import pytest
 
 import bot
-from factories import REAL, at, fotmob_match, user
+from factories import REAL, at, primary_match, user
 
 
 class FakeTelegram:
@@ -34,7 +34,7 @@ def telegram(patch, monkeypatch):
     tg = FakeTelegram()
     patch("tg_call", tg)
     patch("fetch_image", lambda url: None)
-    patch("fotmob_match", lambda mid: fotmob_match())
+    patch("primary_match", lambda mid: primary_match())
     patch("find_youtube", lambda m, teams, cfg: ("Real Madrid 2-1 Barcelona | HIGHLIGHTS", "https://youtu.be/x"))
     return tg
 
@@ -80,8 +80,8 @@ KEY = "20261129T2000-4002"
 
 
 def candidate():
-    return {"key": KEY, "kickoff": at("2026-11-29T20:00:00+00:00"), "fotmob_id": 4002,
-            "teams": {REAL}, "team_info": [{"name": "Real Madrid", "fotmob": REAL, "espn": None, "youtube": []}],
+    return {"key": KEY, "kickoff": at("2026-11-29T20:00:00+00:00"), "match_id": 4002,
+            "teams": {REAL}, "team_info": [{"name": "Real Madrid", "team_id": REAL, "backup_team_id": None, "youtube": []}],
             "next": {}}
 
 
@@ -171,7 +171,7 @@ def test_one_failing_chat_does_not_stop_the_others(telegram, cfg, patch, worker_
 
 
 def test_unfinished_match_sends_nothing(telegram, cfg, patch, worker):
-    patch("fotmob_match", lambda mid: fotmob_match(finished=False))
+    patch("primary_match", lambda mid: primary_match(finished=False))
     state = {}
     bot.process(candidate(), [user()], cfg, state, bot.Ledger(offline=True), lambda: None, False, False)
     assert telegram.calls == [] and state == {} and worker.rows == {}

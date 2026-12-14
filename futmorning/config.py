@@ -16,7 +16,7 @@ HIGHLIGHT_WAIT = timedelta(hours=30)  # stop looking for video/link after this
 VIDEO_WAIT = timedelta(hours=8)       # after kickoff: how long a source may say a video is still to come
 
 
-SAME_MATCH = timedelta(minutes=30)    # FotMob and ESPN kickoff times may differ slightly
+SAME_MATCH = timedelta(minutes=30)    # the primary and backup sources kickoff times may differ slightly
 
 
 TG_LIMIT = 3900                       # Telegram text limit is 4096 characters

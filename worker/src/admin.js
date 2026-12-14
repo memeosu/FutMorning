@@ -5,7 +5,7 @@
 // form posts, accepted only from this page (same-origin check plus a SameSite=Strict cookie).
 
 import { isOwner, limits } from "./db.js";
-import { UA } from "./fotmob.js";
+import { UA } from "./primary.js";
 import { dispatchRun, gh } from "./runs.js";
 import { MODES, applyDecision, setSignupMode, signupMode } from "./signup.js";
 import { send } from "./telegram.js";

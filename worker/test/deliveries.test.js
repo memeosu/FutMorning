@@ -12,7 +12,7 @@ beforeEach(async () => {
   env = makeEnv({ DELIVERIES: { sendBatch: async (msgs) => { queued.push(...msgs.map((m) => m.body)); } } });
   await _test.ensureSchema(env);
   await env.DB.prepare("INSERT INTO users (chat_id, name, status, created) VALUES (?, 'owner', 'active', 0)").bind(OWNER).run();
-  net = fakeFetch({ teams: { 8633: fixture("fotmob_team_8633.json") } });
+  net = fakeFetch({ teams: { 8633: fixture("primary_team_8633.json") } });
 });
 
 const post = async (path, body) => (await worker.fetch(new Request(`https://bot.example${path}`, {

@@ -176,10 +176,10 @@ def match_clubs(m, teams):
     if m.get("raw"):
         for t in m["raw"]["header"]["teams"][:2]:
             ids[t["name"]] = t["id"]
-    followed = {t["fotmob"] for t in teams if t.get("fotmob") is not None}
+    followed = {t["team_id"] for t in teams if t.get("team_id") is not None}
     clubs = [(side["name"], ids.get(side["name"])) for side in (m["home"], m["away"])]
-    if not any(i is not None for _, i in clubs):  # ESPN report: only the followed names are known
-        by_name = {norm(t["name"]).strip(): t.get("fotmob") for t in teams if t.get("name")}
+    if not any(i is not None for _, i in clubs):  # the backup source report: only the followed names are known
+        by_name = {norm(t["name"]).strip(): t.get("team_id") for t in teams if t.get("name")}
         clubs = [(n, by_name.get(norm(n).strip())) for n, _ in clubs]
     clubs.sort(key=lambda c: c[1] not in followed)
     return [(n, f"team:{i}" if i is not None else None) for n, i in clubs]
@@ -187,16 +187,16 @@ def match_clubs(m, teams):
 
 def find_youtube(m, teams, cfg):
     clubs = match_clubs(m, teams)
-    league_key = f"league:{m['fotmob_league']}" if m.get("fotmob_league") is not None else None
+    league_key = f"league:{m['league_ref']}" if m.get("league_ref") is not None else None
 
     def channels():  # lazily, so a channel is only looked up if the ones before it had nothing
         yield from (ch for t in teams for ch in t.get("youtube", []))
-        yield from (ch for t in teams for ch in cfg.get("team_channels", {}).get(str(t.get("fotmob")), []))
+        yield from (ch for t in teams for ch in cfg.get("team_channels", {}).get(str(t.get("team_id")), []))
         for name, key in clubs:
             if key:
                 yield from official_channels(key, name, lambda title, n=name: club_channel(title, n, cfg))
         if league_key:
-            yield from cfg.get("league_channels", {}).get(str(m["fotmob_league"]), [])
+            yield from cfg.get("league_channels", {}).get(str(m["league_ref"]), [])
             if m.get("league"):
                 yield from official_channels(league_key, m["league"], lambda title: official_channel(title, m["league"]))
 

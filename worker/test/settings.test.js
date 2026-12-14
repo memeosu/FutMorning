@@ -11,8 +11,8 @@ beforeEach(async () => {
   await _test.ensureSchema(env);
   net = fakeFetch();
   await env.DB.prepare("INSERT INTO users (chat_id, name, status, created) VALUES (?, 'owner', 'active', 0)").bind(OWNER).run();
-  for (const [fotmob, name] of [[8633, "Real Madrid"], [8634, "Barcelona"], [8650, "Liverpool"]]) {
-    await env.DB.prepare("INSERT INTO follows (chat_id, fotmob, name) VALUES (?, ?, ?)").bind(OWNER, fotmob, name).run();
+  for (const [teamId, name] of [[8633, "Real Madrid"], [8634, "Barcelona"], [8650, "Liverpool"]]) {
+    await env.DB.prepare("INSERT INTO follows (chat_id, fotmob, name) VALUES (?, ?, ?)").bind(OWNER, teamId, name).run();
   }
 });
 

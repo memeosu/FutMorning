@@ -37,9 +37,9 @@ def build_report(m, tz):
             shown = rated if followed else rated[:3]
             label = f"<b>{escape(name)}</b>" + ("" if followed else " (top 3)")
             out.append(label + "\n" + " · ".join(f"{escape(n)} {r:.1f}" for n, r in shown))
-        parts.append("<b>Player ratings</b> (FotMob)\n" + "\n".join(out))
-    elif m["source"] == "ESPN":
-        parts.append("<i>FotMob didn't respond, so there are no ratings or xG this time.</i>")
+        parts.append("<b>Player ratings</b>\n" + "\n".join(out))
+    elif m["source"] == "backup":
+        parts.append("<i>The main data source didn't respond, so there are no ratings or xG this time.</i>")
     return "\n\n".join(parts)
 
 
