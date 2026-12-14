@@ -1,21 +1,21 @@
-// FotMob: team pages, matches and team search.
+// Primary source: team pages, matches and team search.
 //
-// FotMob's data endpoints started refusing requests (HTTP 401) in December 2026; its
+// Primary source's data endpoints started refusing requests (HTTP 401) in December 2026; its
 // pages carry the same data in their __NEXT_DATA__ script.
 
 import { tally } from "./usage.js";
 import { esc } from "./util.js";
 
-export const FOTMOB = "https://www.fotmob.com/api/data";
+export const PRIMARY_API = "https://www.fotmob.com/api/data";
 
 export const UA = "football-report/2.0";
 
-// FotMob's data endpoints started refusing requests (HTTP 401) in December 2026; its
+// Primary source's data endpoints started refusing requests (HTTP 401) in December 2026; its
 // pages carry the same data in their __NEXT_DATA__ script.
 export const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 
-export async function fotmobPage(path) {
-  tally("fotmob");
+export async function primaryPage(path) {
+  tally("primary");
   const r = await fetch(`https://www.fotmob.com${path}`, { headers: { "user-agent": BROWSER_UA, accept: "text/html" } });
   if (!r.ok) throw new Error(`www.fotmob.com${path} returned ${r.status}`);
   return r.text();
@@ -49,24 +49,24 @@ export function jsonAt(text, key, from = 0) {
 }
 
 // Match data: the API, or the header (teams, scores, goals, cards) cut out of the match page.
-export async function fotmobMatch(id) {
-  return fetchJson(`${FOTMOB}/matchDetails?matchId=${encodeURIComponent(id)}`).catch(async (e) => {
+export async function primaryMatch(id) {
+  return fetchJson(`${PRIMARY_API}/matchDetails?matchId=${encodeURIComponent(id)}`).catch(async (e) => {
     if (!/ 40[13]$/.test(e.message)) throw e;
-    const page = await fotmobPage(`/match/${encodeURIComponent(id)}`);
+    const page = await primaryPage(`/match/${encodeURIComponent(id)}`);
     return { header: jsonAt(page, "header", page.indexOf('"pageProps":')) };
   });
 }
 
 export async function fetchJson(url, init = {}) {
-  if (url.includes("fotmob.com")) tally("fotmob");
+  if (url.includes("fotmob.com")) tally("primary");
   const r = await fetch(url, { ...init, headers: { "user-agent": UA, accept: "application/json", ...(init.headers || {}) } });
   if (!r.ok) throw new Error(`${new URL(url).hostname} returned ${r.status}`);
   return r.json();
 }
 
-// Cached for a few minutes, so many people asking costs FotMob one request.
-export async function fotmobTeam(id, withTable = false) {
-  const url = `${FOTMOB}/teams?id=${id}`;
+// Cached for a few minutes, so many people asking costs the primary source one request.
+export async function primaryTeam(id, withTable = false) {
+  const url = `${PRIMARY_API}/teams?id=${id}`;
   const cache = globalThis.caches?.default;
   const key = new Request(url + (withTable ? "&with=table" : ""));
   const hit = cache && (await cache.match(key));
@@ -75,9 +75,9 @@ export async function fotmobTeam(id, withTable = false) {
     if (!/ 40[13]$/.test(e.message)) throw e;
     // the team page: only its fixtures (and tables for /table) are cut out and decoded,
     // since a Worker gets ~10 ms of CPU and the tables alone are ~270 KB
-    const page = await fotmobPage(`/teams/${id}`);
+    const page = await primaryPage(`/teams/${id}`);
     const start = page.indexOf(`"team-${id}":`);
-    if (start < 0) throw new Error("FotMob team page without data");
+    if (start < 0) throw new Error("the primary source team page without data");
     return { fixtures: { allFixtures: jsonAt(page, "allFixtures", start) || {} },
       table: withTable ? jsonAt(page, "table", start) || [] : [] };
   });
@@ -88,16 +88,16 @@ export async function fotmobTeam(id, withTable = false) {
 }
 
 export async function searchTeam(term) {
-  const groups = await fetchJson(`${FOTMOB}/search/suggest?term=${encodeURIComponent(term)}`);
+  const groups = await fetchJson(`${PRIMARY_API}/search/suggest?term=${encodeURIComponent(term)}`);
   const teams = groups.flatMap((g) => g.suggestions || []).filter((s) => s.type === "team");
-  // the best match FotMob gives, preferring men's senior teams
+  // the best match the primary source gives, preferring men's senior teams
   const plain = teams.filter((s) => !/\((W)\)|U\d\d|\bII\b|\bB$/.test(s.name));
   return plain[0] || teams[0] || null;
 }
 
 // Up to n different teams for a typed name, men's senior teams first.
 export async function searchTeams(term, n = 3) {
-  const groups = await fetchJson(`${FOTMOB}/search/suggest?term=${encodeURIComponent(term)}`);
+  const groups = await fetchJson(`${PRIMARY_API}/search/suggest?term=${encodeURIComponent(term)}`);
   const teams = groups.flatMap((g) => g.suggestions || []).filter((s) => s.type === "team")
     .filter((s, i, all) => all.findIndex((x) => x.id === s.id) === i);
   const plain = teams.filter((s) => !/\((W)\)|U\d\d|\bII\b|\bB$/.test(s.name));

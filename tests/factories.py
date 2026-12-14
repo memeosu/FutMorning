@@ -1,4 +1,4 @@
-"""Small, hand-written stand-ins for FotMob, ESPN and YouTube data.
+"""Small, hand-written stand-ins for the primary and backup sources and YouTube data.
 
 Only the fields the bot reads are filled in. They follow the shapes the live
 services return, so a test failing here after a code change means the code now
@@ -38,7 +38,7 @@ def lineup_side(team_id, name, offset):
             "starters": starters, "subs": subs}
 
 
-def fotmob_match(finished=True, pens=None, extra_time=False):
+def primary_match(finished=True, pens=None, extra_time=False):
     """Real Madrid 2-1 Barcelona with an own goal, a penalty, a red card and a VAR check."""
     events = [
         {"type": "Goal", "time": 12, "nameStr": "Vinícius Júnior", "isHome": True, "newScore": [1, 0],
@@ -82,12 +82,12 @@ def fotmob_match(finished=True, pens=None, extra_time=False):
                                                 "rating": {"num": "8.9"}, "teamId": REAL}},
             "stats": {"Periods": {"All": {"stats": stats}}},
             "playerStats": {
-                "1": {"name": "Vinícius Júnior", "teamId": REAL, "stats": [{"stats": {"FotMob rating": {"stat": {"value": 8.9}}}}]},
-                "2": {"name": "Jude Bellingham", "teamId": REAL, "stats": [{"stats": {"FotMob rating": {"stat": {"value": 7.6}}}}]},
-                "3": {"name": "Lamine Yamal", "teamId": BARCA, "stats": [{"stats": {"FotMob rating": {"stat": {"value": 7.9}}}}]},
-                "4": {"name": "Gavi", "teamId": BARCA, "stats": [{"stats": {"FotMob rating": {"stat": {"value": 4.8}}}}]},
-                "5": {"name": "Pedri", "teamId": BARCA, "stats": [{"stats": {"FotMob rating": {"stat": {"value": 7.0}}}}]},
-                "6": {"name": "Raphinha", "teamId": BARCA, "stats": [{"stats": {"FotMob rating": {"stat": {"value": 6.4}}}}]},
+                "1": {"name": "Vinícius Júnior", "teamId": REAL, "stats": [{"stats": {"Player rating": {"stat": {"value": 8.9}}}}]},
+                "2": {"name": "Jude Bellingham", "teamId": REAL, "stats": [{"stats": {"Player rating": {"stat": {"value": 7.6}}}}]},
+                "3": {"name": "Lamine Yamal", "teamId": BARCA, "stats": [{"stats": {"Player rating": {"stat": {"value": 7.9}}}}]},
+                "4": {"name": "Gavi", "teamId": BARCA, "stats": [{"stats": {"Player rating": {"stat": {"value": 4.8}}}}]},
+                "5": {"name": "Pedri", "teamId": BARCA, "stats": [{"stats": {"Player rating": {"stat": {"value": 7.0}}}}]},
+                "6": {"name": "Raphinha", "teamId": BARCA, "stats": [{"stats": {"Player rating": {"stat": {"value": 6.4}}}}]},
                 "7": {"name": "No rating", "teamId": BARCA, "stats": []},
             },
             "lineup": {"homeTeam": lineup_side(REAL, "Real Madrid", 100),
@@ -96,8 +96,8 @@ def fotmob_match(finished=True, pens=None, extra_time=False):
     }
 
 
-def espn_summary(own_goal_credited_to_scorer_team=False):
-    """Real Madrid 2-1 Barcelona as ESPN has it. ESPN credits own goals to either
+def backup_summary(own_goal_credited_to_scorer_team=False):
+    """Real Madrid 2-1 Barcelona as the backup source has it. It credits own goals to either
     team depending on the feed; the bot replays both ways to match the score."""
     og_team = "86" if not own_goal_credited_to_scorer_team else "83"
     return {
@@ -164,10 +164,10 @@ def at(s):
 
 def user(chat="1", tz="Asia/Singapore", start="01:00", end="08:00", teams=((REAL, "Real Madrid"),)):
     from zoneinfo import ZoneInfo
-    ts = [{"name": n, "fotmob": f, "espn": None, "youtube": []} for f, n in teams]
+    ts = [{"name": n, "team_id": f, "backup_team_id": None, "youtube": []} for f, n in teams]
     return {"chat_id": chat, "name": "", "tz": tz, "zone": ZoneInfo(tz), "window_start": start, "window_end": end,
-            "teams": ts, "ids": {t["fotmob"] for t in ts}}
+            "teams": ts, "ids": {t["team_id"] for t in ts}}
 
 
-__all__ = ["FIXTURES", "REAL", "BARCA", "load", "fotmob_match", "espn_summary", "youtube_feed",
+__all__ = ["FIXTURES", "REAL", "BARCA", "load", "primary_match", "backup_summary", "youtube_feed",
            "youtube_results_page", "at", "user", "timedelta"]

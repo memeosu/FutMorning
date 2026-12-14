@@ -9,7 +9,7 @@ beforeEach(async () => {
   env = makeEnv();
   await legacySchema(env, _test.SCHEMA);
   await _test.ensureSchema(env);
-  net = fakeFetch({ teams: { 8633: fixture("fotmob_team_8633.json") } });
+  net = fakeFetch({ teams: { 8633: fixture("primary_team_8633.json") } });
   await env.DB.prepare("INSERT INTO users (chat_id, name, status, created) VALUES (?, 'owner', 'active', 0)").bind(OWNER).run();
 });
 

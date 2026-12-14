@@ -11,7 +11,7 @@ on:
         required: false
         default: ""
       match:
-        description: "Optional: send this FotMob match id now, whatever its kickoff (used by /report)"
+        description: "Optional: send this match id now, whatever its kickoff (used by /report)"
         required: false
         default: ""
       chat:

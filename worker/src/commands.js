@@ -1,8 +1,8 @@
 // The commands: /next, /last, /table, /report, /follow, /timezone, /window, /users, and joining.
 
 import { getFollows, isOwner, limits } from "./db.js";
-import { espnTeamId } from "./espn.js";
-import { fotmobMatch, fotmobTeam, goalLines, lastFixture, nextFixture, searchTeam } from "./fotmob.js";
+import { backupTeamId } from "./backup.js";
+import { primaryMatch, primaryTeam, goalLines, lastFixture, nextFixture, searchTeam } from "./primary.js";
 import { teamStep, tzStep } from "./onboarding.js";
 import { UPDATING, dropImages, expectedPictures, sendPicture, showTable, storedImages, tableSig, tablesMatch, teamTables } from "./pictures.js";
 import { requestRedraw, startReport } from "./runs.js";
@@ -27,7 +27,7 @@ export async function targetTeams(env, user, arg) {
   if (own) return { mine, teams: [own] };
   const found = await searchTeam(arg);
   if (!found) throw new Error(`no team called "${arg}"`);
-  return { mine, teams: [{ name: found.name, fotmob: Number(found.id) }] };
+  return { mine, teams: [{ name: found.name, teamId: Number(found.id) }] };
 }
 
 export async function cmdNext(env, user, arg, all = false) {
@@ -36,7 +36,7 @@ export async function cmdNext(env, user, arg, all = false) {
   if (!arg) {
     const pic = (await storedImages(env, `next:${user.chat_id}`))[0];
     const want = await expectedPictures(env, user, false);
-    if (pic && (!want || pic.sig === want.next)) { // FotMob down: the picture is the best there is
+    if (pic && (!want || pic.sig === want.next)) { // the primary source down: the picture is the best there is
       return sendPicture(env, user.chat_id, pic, "📅 <b>Coming up</b> · /next Arsenal for one team");
     }
     updating = await requestRedraw(env).catch(() => false) || Boolean(pic);
@@ -44,14 +44,14 @@ export async function cmdNext(env, user, arg, all = false) {
   const { mine, teams } = await targetTeams(env, user, arg);
   const lines = [];
   for (const t of teams) {
-    const fx = nextFixture(await fotmobTeam(t.fotmob));
+    const fx = nextFixture(await primaryTeam(t.teamId));
     if (!fx) {
       lines.push(`<b>${esc(t.name)}</b>: no match scheduled`);
       continue;
     }
     const ko = new Date(fx.status.utcTime);
-    const home = fx.home.id === t.fotmob;
-    const inWindow = mine.some((x) => x.fotmob === t.fotmob) && kickoffInWindow(ko, user);
+    const home = fx.home.id === t.teamId;
+    const inWindow = mine.some((x) => x.teamId === t.teamId) && kickoffInWindow(ko, user);
     lines.push(
       `📅 <b>${esc(t.name)}</b> v ${esc(fx.opponent.name)} (${home ? "H" : "A"})\n` +
         `${fmtDate(ko, user.tz)} · ${fx.status.started ? "🔴 playing now" : `in ${until(ko)}`}` +
@@ -66,22 +66,22 @@ export async function cmdLast(env, user, arg, all = false) {
   if (!arg && !all && (await askTeam(env, user, "last", "🔙 Last result for which team?"))) return;
   const { mine, teams } = await targetTeams(env, user, arg);
   for (const t of teams) {
-    const fx = lastFixture(await fotmobTeam(t.fotmob));
+    const fx = lastFixture(await primaryTeam(t.teamId));
     if (!fx) {
       await send(env, user.chat_id, `<b>${esc(t.name)}</b>: no recent match`);
       continue;
     }
-    const details = await fotmobMatch(fx.id).catch(() => null);
+    const details = await primaryMatch(fx.id).catch(() => null);
     const ko = new Date(fx.status.utcTime);
-    const us = fx.home.id === t.fotmob ? fx.home.score : fx.away.score;
-    const them = fx.home.id === t.fotmob ? fx.away.score : fx.home.score;
+    const us = fx.home.id === t.teamId ? fx.home.score : fx.away.score;
+    const them = fx.home.id === t.teamId ? fx.away.score : fx.home.score;
     const icon = us > them ? "✅" : us < them ? "❌" : "🟰";
     let text =
       `${icon} <b>${esc(fx.home.name)} ${fx.home.score}–${fx.away.score} ${esc(fx.away.name)}</b>\n` +
       `${esc(fx.tournament?.name || "")} · ${fmtDate(ko, user.tz)}`;
     const goals = details ? goalLines(details) : [];
     if (goals.length) text += "\n\n" + goals.join("\n");
-    const followed = mine.some((x) => x.fotmob === t.fotmob);
+    const followed = mine.some((x) => x.teamId === t.teamId);
     await send(env, user.chat_id, text, followed ? {
       reply_markup: { inline_keyboard: [[{ text: "📊 Full card + highlights", callback_data: `report:${fx.id}` }]] },
     } : {});
@@ -92,7 +92,7 @@ export const REPORT_RECENT = 7 * 86400e3; // /report offers the matches of the l
 
 export async function cmdReport(env, user, arg, all = false) {
   const { teams } = await targetTeams(env, user, arg);
-  const last = await Promise.all(teams.map((t) => fotmobTeam(t.fotmob).then(lastFixture).catch(() => null)));
+  const last = await Promise.all(teams.map((t) => primaryTeam(t.teamId).then(lastFixture).catch(() => null)));
   const seen = new Set();
   const matches = last.filter((fx) => fx && !seen.has(fx.id) && seen.add(fx.id))
     .sort((a, b) => Date.parse(b.status.utcTime) - Date.parse(a.status.utcTime));
@@ -130,7 +130,7 @@ export const fmtDay = (d, tz) => new Intl.DateTimeFormat("en-GB", { timeZone: tz
 export async function askTeam(env, user, cmd, question) {
   const mine = await getFollows(env, user.chat_id);
   if (mine.length < 2) return false;
-  const buttons = mine.map((t) => ({ text: t.name, callback_data: `pick:${cmd}:${t.fotmob}` }));
+  const buttons = mine.map((t) => ({ text: t.name, callback_data: `pick:${cmd}:${t.teamId}` }));
   const rows = chunk(buttons, 2);
   if (cmd !== "table") rows.push([{ text: "📋 All teams", callback_data: `pick:${cmd}:all` }]); // a table is per team
   await send(env, user.chat_id, question, { reply_markup: { inline_keyboard: rows } });
@@ -141,13 +141,13 @@ export async function pickAction(env, user, [cmd, value]) {
   const run = { next: cmdNext, last: cmdLast, table: cmdTable }[cmd];
   if (cmd === "report") {
     if (value === "all") return cmdReport(env, user, "", true);
-    const d = await fotmobMatch(value).catch(() => null);
+    const d = await primaryMatch(value).catch(() => null);
     const t = d?.header?.teams || [];
     return reportOne(env, user, { id: value, home: { name: t[0]?.name || "?" }, away: { name: t[1]?.name || "?" } });
   }
   if (!run) return;
   if (value === "all") return run(env, user, "", true);
-  const team = (await getFollows(env, user.chat_id)).find((t) => String(t.fotmob) === value);
+  const team = (await getFollows(env, user.chat_id)).find((t) => String(t.teamId) === value);
   if (team) return run(env, user, team.name, true);
 }
 
@@ -165,12 +165,12 @@ export async function cmdTable(env, user, arg, all = false) {
   const seen = new Set();
   const tables = []; // every table of the chosen team(s): own league, then ongoing competitions
   for (const t of teams) {
-    const d = await fotmobTeam(t.fotmob, true);
-    const list = teamTables(d, t.fotmob, now);
+    const d = await primaryTeam(t.teamId, true);
+    const list = teamTables(d, t.teamId, now);
     if (!list.length) await send(env, user.chat_id, `<b>${esc(t.name)}</b>: no league table`);
     for (const x of list) if (!seen.has(x.key)) { seen.add(x.key); tables.push(x); }
   }
-  if (arg && teams.length === 1 && mine.some((m) => m.fotmob === teams[0].fotmob) && tables.length) {
+  if (arg && teams.length === 1 && mine.some((m) => m.teamId === teams[0].teamId) && tables.length) {
     // one of the user's own teams: its pictures, as long as they're current
     const pics = await storedImages(env, `table:${user.chat_id}:%`);
     const idx = tables.map((x) => pics.findIndex((p) => p.key === `table:${user.chat_id}:${x.key}`));
@@ -179,7 +179,7 @@ export async function cmdTable(env, user, arg, all = false) {
     }
     updating = await requestRedraw(env).catch(() => false) || pics.length > 0;
   }
-  const ids = new Set(teams.map((x) => x.fotmob));
+  const ids = new Set(teams.map((x) => x.teamId));
   for (const tbl of tables) {
     const rows = tbl.rows.map((r) => {
       const mark = ids.has(r.id) ? "▶" : " ";
@@ -215,15 +215,15 @@ export async function teamLimit(env, user) {
 export async function followTeam(env, user, found) {
   const limit = await teamLimit(env, user);
   if (limit) return { state: "limit", text: limit };
-  const fotmob = Number(found.id);
-  if ((await getFollows(env, user.chat_id)).some((t) => t.fotmob === fotmob)) {
+  const teamId = Number(found.id);
+  if ((await getFollows(env, user.chat_id)).some((t) => t.teamId === teamId)) {
     return { state: "dup", text: `Already following <b>${esc(found.name)}</b>.` };
   }
-  const espn = await espnTeamId(found.name, found.leagueName).catch(() => null);
+  const backupId = await backupTeamId(found.name, found.leagueName).catch(() => null);
   // reuse a YouTube channel someone else already set for this team
-  const other = await env.DB.prepare("SELECT youtube FROM follows WHERE fotmob = ? AND youtube != '[]' LIMIT 1").bind(fotmob).first();
+  const other = await env.DB.prepare("SELECT youtube FROM follows WHERE fotmob = ? AND youtube != '[]' LIMIT 1").bind(teamId).first();
   await env.DB.prepare("INSERT INTO follows (chat_id, fotmob, name, espn, youtube) VALUES (?, ?, ?, ?, ?)")
-    .bind(user.chat_id, fotmob, found.name, espn, other?.youtube || "[]").run();
+    .bind(user.chat_id, teamId, found.name, backupId, other?.youtube || "[]").run();
   await dropImages(env, user.chat_id);
   return { state: "ok", text: `✅ Now following <b>${esc(found.name)}</b>${found.leagueName ? ` (${esc(found.leagueName)})` : ""}.` };
 }
@@ -245,7 +245,7 @@ export async function cmdUnfollow(env, user, arg) {
   if (!arg) return send(env, user.chat_id, "Which team? e.g. <code>/unfollow Liverpool</code>");
   const team = (await getFollows(env, user.chat_id)).find((t) => sameName(t.name, arg));
   if (!team) return send(env, user.chat_id, `You don't follow "${esc(arg)}". /teams shows your teams.`);
-  await env.DB.prepare("DELETE FROM follows WHERE chat_id = ? AND fotmob = ?").bind(user.chat_id, team.fotmob).run();
+  await env.DB.prepare("DELETE FROM follows WHERE chat_id = ? AND fotmob = ?").bind(user.chat_id, team.teamId).run();
   await dropImages(env, user.chat_id);
   await send(env, user.chat_id, `Stopped following <b>${esc(team.name)}</b>.`);
 }

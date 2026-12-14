@@ -36,7 +36,7 @@ RED = (230, 57, 53)
 GREEN = (34, 180, 90)
 
 # stats where the lower number is the better one
-# league accents (FotMob league ids), bright enough to read on the dark cards
+# league accents (the primary source league ids), bright enough to read on the dark cards
 LEAGUE_COLORS = {
     47: (150, 96, 230),   # Premier League
     87: (255, 85, 70),    # LaLiga
@@ -507,8 +507,7 @@ def match_card(m, raw, tz, imgs):
                 c.text(tx, y + 136, when, ws, "SemiBold", MUTED, "lm")
         y += bh + 18
 
-    c.text(cx, y + 14, "Data: FotMob", 20, "Medium", FAINT, "mm")
-    return c.png(y + 40)
+    return c.png(y + 26)
 
 
 # ------------------------------------------------------------- lineups ----
@@ -681,8 +680,7 @@ def lineup_image(raw, imgs):
                     ix += 26
                 badge(c, x0 + colw - 24 - bwid / 2, yy, player_rating(s), 21, bwid)
         y += ph + 16
-    c.text(W / 2, y + 12, "Ratings: FotMob", 20, "Medium", FAINT, "mm")
-    return c.png(y + 36)
+    return c.png(y + 24)
 
 
 # -------------------------------------------------------------- digest ----
@@ -801,7 +799,7 @@ def week_image(title, subtitle, days, window_note):
 
 
 def table_image(league, league_id, rows, legend, highlight):
-    """A league table. rows: FotMob table rows; highlight: FotMob ids of the followed clubs."""
+    """A league table. rows: the primary source table rows; highlight: the primary source ids of the followed clubs."""
     imgs = fetch_many([TEAM_IMG.format(r["id"]) for r in rows] + ([LEAGUE_IMG.format(league_id)] if league_id else []))
     P, ROW = 32, 58
     col = league_color(league_id)

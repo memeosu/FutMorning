@@ -7,11 +7,11 @@ from html import escape
 
 from .config import BOT_API, HIGHLIGHT_WAIT, SAME_MATCH, VIDEO_WAIT, load_config
 from .delivery import build_match, card_order, deliver, send_digest
-from .fotmob import fotmob_match
 from .highlights import load_channels, save_channels, save_usage
 from .ledger import Ledger
 from .matches import find_matches
 from .pictures import refresh_images
+from .primary import primary_match
 from .schedule import delivering, due, in_window, window
 from .store import load_state, load_users, save_state
 from .telegram import redact, save_messages, tg_send
@@ -23,7 +23,7 @@ def main():
     ap.add_argument("--date", help="test with another day, YYYY-MM-DD in each user's time zone (no state saved; "
                                    "only the owner's chat unless --chat is given)")
     ap.add_argument("--dry-run", action="store_true", help="print instead of sending")
-    ap.add_argument("--match", help="send the report and video for this FotMob match id now, "
+    ap.add_argument("--match", help="send the report and video for this match id now, "
                                     "whatever its kickoff time (the Telegram /report command)")
     ap.add_argument("--chat", help="only this chat id")
     ap.add_argument("--refresh-images", action="store_true",
@@ -55,10 +55,10 @@ def main():
             save_state(state)
 
     if args.match:
-        details = fotmob_match(args.match)
+        details = primary_match(args.match)
         ko = parse_time(details["general"]["matchTimeUTCDate"])
         matches = [c for c in find_matches(users, ko - SAME_MATCH, ko + SAME_MATCH)
-                   if str(c.get("fotmob_id")) == str(args.match)]
+                   if str(c.get("match_id")) == str(args.match)]
         plan = [(c, [u for u in users if u["ids"] & c["teams"]]) for c in matches]
         if not any(r for _, r in plan):
             raise RuntimeError(f"match {args.match} isn't a match of a followed team")

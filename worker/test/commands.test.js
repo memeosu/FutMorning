@@ -1,5 +1,5 @@
 // The commands people type: /last, /next, /table, /follow, /unfollow, /timezone and /window,
-// answered by the Worker from FotMob (faked) and the database.
+// answered by the Worker from the primary source (faked) and the database.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import worker, { _test } from "../src/index.js";
@@ -13,8 +13,8 @@ beforeEach(async () => {
   env = makeEnv();
   await legacySchema(env, _test.SCHEMA);
   await _test.ensureSchema(env);
-  net = fakeFetch({ teams: { 8633: fixture("fotmob_team_8633.json") } });
-  // FotMob's team search, on top of the shared fake
+  net = fakeFetch({ teams: { 8633: fixture("primary_team_8633.json") } });
+  // The // source's team search, on top of the shared fake
   searches = {
     liverpool: [{ type: "team", id: 9999, name: "Liverpool (W)" }, { type: "team", id: 8650, name: "Liverpool", leagueName: "Premier League" }],
     barcelona: [{ type: "team", id: 8634, name: "Barcelona", leagueName: "LaLiga" }],
@@ -32,8 +32,8 @@ afterEach(() => mock.restoreAll());
 
 const addUser = (chat, tz = "Asia/Singapore") =>
   env.DB.prepare("INSERT INTO users (chat_id, name, status, tz, created) VALUES (?, 'Sam', 'active', ?, 0)").bind(chat, tz).run();
-const follow = (fotmob, name, chat = OWNER) =>
-  env.DB.prepare("INSERT INTO follows (chat_id, fotmob, name) VALUES (?, ?, ?)").bind(chat, fotmob, name).run();
+const follow = (teamId, name, chat = OWNER) =>
+  env.DB.prepare("INSERT INTO follows (chat_id, fotmob, name) VALUES (?, ?, ?)").bind(chat, teamId, name).run();
 const follows = (chat = OWNER) =>
   env.DB.prepare("SELECT fotmob, name FROM follows WHERE chat_id = ? ORDER BY rowid").bind(chat).all().then((r) => r.results.map((x) => x.name));
 const userRow = (chat = OWNER) => env.DB.prepare("SELECT * FROM users WHERE chat_id = ?").bind(chat).first();
@@ -98,8 +98,8 @@ test("/next without a picture answers in text and asks for one to be drawn", asy
   assert.match(answer.text, /The picture is being updated/);
 });
 
-test("/next sends the stored picture when FotMob can't say whether it's current", async () => {
-  await follow(4242, "Nobody FC"); // FotMob has no page for this team in the fake
+test("/next sends the stored picture when the primary source can't say whether it's current", async () => {
+  await follow(4242, "Nobody FC"); // the primary source has no page for this team in the fake
   await picture(`next:${OWNER}`);
   const answers = await say("/next");
   assert.equal(answers.length, 1);

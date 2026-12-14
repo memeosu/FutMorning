@@ -22,8 +22,8 @@ export async function settingsView(env, user) {
     "Add a team with <code>/follow Liverpool</code>.",
   ].join("\n");
   const rows = teams.map((t, i) => [
-    ...(i ? [{ text: `⬆️ ${t.name}`, callback_data: `st:up:${t.fotmob}` }] : []),
-    { text: `✖️ ${t.name}`, callback_data: `st:rm:${t.fotmob}` },
+    ...(i ? [{ text: `⬆️ ${t.name}`, callback_data: `st:up:${t.teamId}` }] : []),
+    { text: `✖️ ${t.name}`, callback_data: `st:rm:${t.teamId}` },
   ]);
   if (appButton(env)) rows.unshift(appButton(env, "⚙️ Open settings app"));
   const current = `${user.window_start}-${user.window_end}`;
@@ -49,11 +49,11 @@ export async function settingsAction(env, user, [what, arg, confirm], messageId)
   const teams = await getFollows(env, user.chat_id);
   let note = "";
   if (what === "up" || what === "rm") {
-    const i = teams.findIndex((t) => String(t.fotmob) === arg);
+    const i = teams.findIndex((t) => String(t.teamId) === arg);
     if (i < 0) return "That team isn't in your list any more.";
     if (what === "up" && i > 0) {
       [teams[i - 1], teams[i]] = [teams[i], teams[i - 1]];
-      await env.DB.batch(teams.map((t, j) => env.DB.prepare("UPDATE follows SET pos = ? WHERE chat_id = ? AND fotmob = ?").bind(j, user.chat_id, t.fotmob)));
+      await env.DB.batch(teams.map((t, j) => env.DB.prepare("UPDATE follows SET pos = ? WHERE chat_id = ? AND fotmob = ?").bind(j, user.chat_id, t.teamId)));
       note = `${teams[i - 1].name} moved up`;
     }
     if (what === "rm") {
@@ -67,7 +67,7 @@ export async function settingsAction(env, user, [what, arg, confirm], messageId)
         });
         return "";
       }
-      await env.DB.prepare("DELETE FROM follows WHERE chat_id = ? AND fotmob = ?").bind(user.chat_id, teams[i].fotmob).run();
+      await env.DB.prepare("DELETE FROM follows WHERE chat_id = ? AND fotmob = ?").bind(user.chat_id, teams[i].teamId).run();
       note = `Stopped following ${teams[i].name}`;
     }
     await dropImages(env, user.chat_id);

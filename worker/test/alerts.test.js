@@ -19,7 +19,7 @@ async function cron(when) {
 
 test("the owner hears when the hourly run can't start, once every 6 hours", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-03T00:30:00Z") }); // a report is due
-  const net = fakeFetch({ teams: { 8633: fixture("fotmob_team_8633.json") }, github: 401 });
+  const net = fakeFetch({ teams: { 8633: fixture("primary_team_8633.json") }, github: 401 });
   await cron();
   const alerts = net.telegram("sendMessage").filter((m) => String(m.chat_id) === OWNER);
   assert.equal(alerts.length, 1);

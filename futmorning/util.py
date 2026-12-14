@@ -21,7 +21,7 @@ def to_float(v):
 
 def new_match(**kw):
     m = {"finished": False, "status": "FT", "pens": None, "league": "", "round": "",
-         "timeline": [], "stats": [], "ratings": [], "motm": None, "fotmob_league": None}
+         "timeline": [], "stats": [], "ratings": [], "motm": None, "league_ref": None}
     m.update(kw)
     return m
 

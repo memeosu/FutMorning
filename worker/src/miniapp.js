@@ -7,7 +7,7 @@
 
 import { followTeam, setTimezone, setWindow } from "./commands.js";
 import { getFollows, getUser, isOwner, limits } from "./db.js";
-import { searchTeams } from "./fotmob.js";
+import { searchTeams } from "./primary.js";
 import { POPULAR, ZONES, doneStep } from "./onboarding.js";
 import { dropImages } from "./pictures.js";
 import { WINDOWS } from "./settings.js";
@@ -71,7 +71,7 @@ export async function appState(env, chat, now = Date.now()) {
     maxTeams: owner ? null : lim.teams, tz: user?.tz || "Asia/Singapore", window: { start: user?.window_start || "01:00", end: user?.window_end || "08:00" },
   };
   if (user?.status !== "active") return base;
-  const teams = (await getFollows(env, chat)).map((t) => ({ id: t.fotmob, name: t.name, crest: crest(t.fotmob) }));
+  const teams = (await getFollows(env, chat)).map((t) => ({ id: t.teamId, name: t.name, crest: crest(t.teamId) }));
   return {
     ...base,
     name: user.name,
@@ -121,7 +121,7 @@ export async function appApi(request, env, url, now = Date.now()) {
   } else if (action === "order") {
     const teams = await getFollows(env, chat);
     const ids = (Array.isArray(body.ids) ? body.ids : []).map(Number);
-    if (ids.length !== teams.length || !teams.every((t) => ids.includes(t.fotmob))) return fail("Your teams changed: reopen the app.", 409);
+    if (ids.length !== teams.length || !teams.every((t) => ids.includes(t.teamId))) return fail("Your teams changed: reopen the app.", 409);
     await env.DB.batch(ids.map((id, i) => env.DB.prepare("UPDATE follows SET pos = ? WHERE chat_id = ? AND fotmob = ?").bind(i, chat, id)));
     await dropImages(env, chat);
   } else if (action === "tz") {

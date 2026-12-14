@@ -5,11 +5,11 @@ from html import escape
 from pathlib import Path
 
 from . import videosrc
+from .backup import BACKUP_API, from_backup
 from .config import HIGHLIGHT_WAIT
-from .espn import ESPN, from_espn
-from .fotmob import fotmob_match, from_fotmob
 from .highlights import find_youtube
 from .net import get_json
+from .primary import from_primary, primary_match
 from .report import build_report, next_text, report_caption, result_emoji, score_line, youtube_text
 from .store import state_entry
 from .telegram import album_calls, multipart, redact, send_album, send_video, text_calls, tg_call, tg_send, video_calls
@@ -31,7 +31,7 @@ def for_user(m, c, u, cfg):
 
 
 def report_text(mu, tz):
-    """The text report, when there are no images (FotMob down or drawing failed)."""
+    """The text report, when there are no images (the primary source down or drawing failed)."""
     text = build_report(mu, tz)
     if next_text(mu, tz):
         text += "\n\n" + next_text(mu, tz)
@@ -41,7 +41,7 @@ def report_text(mu, tz):
 def card_variant(mu, u):
     """Users who see the same card (same time zone, side and next match) share one upload."""
     return f"album|{u['tz']}|{int(mu['home']['followed'])}{int(mu['away']['followed'])}|" \
-           f"{(mu.get('next') or {}).get('fotmob_id')}"
+           f"{(mu.get('next') or {}).get('match_id')}"
 
 
 def card_images(mu, u, key, cache):
@@ -59,8 +59,8 @@ def card_images(mu, u, key, cache):
 
 
 def send_report(mu, u, key, dry, st, cache):
-    """Match card + lineups as one album when FotMob data is there; the text
-    report if FotMob is down or drawing the images fails."""
+    """Match card + lineups as one album when the primary source data is there; the text
+    report if the primary source is down or drawing the images fails."""
     chat, tz = u["chat_id"], u["zone"]
     variant = card_variant(mu, u)
     file_ids = st["files"].get(variant)
@@ -136,24 +136,24 @@ def process(c, recipients, cfg, state, ledger, persist, force, dry):
 
 def build_match(c, recipients, cfg, state, ledger, force):
     """Fetch the match, its video and highlights link. None if it isn't finished yet."""
-    fotmob_ids = {t["fotmob"] for t in c["team_info"] if t.get("fotmob") is not None}
-    espn_ids = {str(t["espn"]) for t in c["team_info"] if t.get("espn") is not None}
+    primary_ids = {t["team_id"] for t in c["team_info"] if t.get("team_id") is not None}
+    backup_ids = {str(t["backup_team_id"]) for t in c["team_info"] if t.get("backup_team_id") is not None}
 
     m = summary = None
-    if c.get("espn_id"):
+    if c.get("backup_match_id"):
         try:
-            summary = get_json(f"{ESPN}/summary", event=c["espn_id"])
+            summary = get_json(f"{BACKUP_API}/summary", event=c["backup_match_id"])
         except Exception as e:
-            print(f"  warning: ESPN summary failed: {e}")
-    if c.get("fotmob_id"):
+            print(f"  warning: the backup source summary failed: {e}")
+    if c.get("match_id"):
         try:
-            m = from_fotmob(fotmob_match(c["fotmob_id"]), fotmob_ids)
+            m = from_primary(primary_match(c["match_id"]), primary_ids)
         except Exception as e:
-            print(f"  warning: FotMob match failed: {e}")
+            print(f"  warning: the primary source match failed: {e}")
     if m is None and summary is not None:
-        m = from_espn(summary, espn_ids)
+        m = from_backup(summary, backup_ids)
     if m is None:
-        raise RuntimeError("neither FotMob nor ESPN returned this match")
+        raise RuntimeError("neither the primary nor the backup source returned this match")
     m["short_home"] = short_team(m["home"]["name"], cfg)
     m["short_away"] = short_team(m["away"]["name"], cfg)
 
@@ -256,7 +256,7 @@ def user_result(mu):
 
 def digest_groups(u, items, cfg):
     """This user's overnight results grouped by league: their first-followed team's league first."""
-    order = {t["fotmob"]: i for i, t in enumerate(u["teams"])}
+    order = {t["team_id"]: i for i, t in enumerate(u["teams"])}
     tz = u["zone"]
     groups = {}
     for c, b in items:
@@ -281,7 +281,7 @@ def digest_groups(u, items, cfg):
                "note": " · ".join(x for x in (kick, note) if x), "motm": motm,
                "_rank": rank, "_kickoff": m["kickoff"], "_caption": f"{result_emoji(mu)} {score_line(mu)}"}
         key = m.get("league") or "Other"
-        g = groups.setdefault(key, {"league": key, "league_id": m.get("fotmob_league"), "rows": [], "_rank": rank})
+        g = groups.setdefault(key, {"league": key, "league_id": m.get("league_ref"), "rows": [], "_rank": rank})
         g["_rank"] = min(g["_rank"], rank)
         g["rows"].append(row)
     out = sorted(groups.values(), key=lambda g: (g["_rank"], g["league"]))
@@ -293,7 +293,7 @@ def digest_groups(u, items, cfg):
 def card_order(item, built):
     """Leagues in the order people follow their teams, then the team order, then kickoff."""
     def rank(c, rec):
-        return min((next((i for i, t in enumerate(u["teams"]) if t["fotmob"] == f), 99)
+        return min((next((i for i, t in enumerate(u["teams"]) if t["team_id"] == f), 99)
                     for u in rec for f in c["teams"] if f in u["ids"]), default=99)
     c, rec, b = item
     league = b["m"].get("league") or ""

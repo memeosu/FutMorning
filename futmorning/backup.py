@@ -1,13 +1,13 @@
-"""ESPN: fixtures, and a stats-only report when FotMob fails."""
+"""Backup source: fixtures, and a stats-only report when the primary source fails."""
 from html import escape
 
 from .net import get_json
 from .util import new_match, parse_time, to_float
 
-ESPN = "https://site.api.espn.com/apis/site/v2/sports/soccer/all"
+BACKUP_API = "https://site.api.espn.com/apis/site/v2/sports/soccer/all"
 
 
-ESPN_STATS = [
+BACKUP_STATS = [
     ("Possession", "possessionPct"),
     ("Shots", "totalShots"),
     ("On target", "shotsOnTarget"),
@@ -21,12 +21,12 @@ ESPN_STATS = [
 ]
 
 
-def espn_fixtures(team):
-    data = get_json(f"{ESPN}/teams/{team['espn']}/schedule")
-    return [{"kickoff": parse_time(e["date"]), "espn_id": e["id"]} for e in data.get("events", [])]
+def backup_fixtures(team):
+    data = get_json(f"{BACKUP_API}/teams/{team['backup_team_id']}/schedule")
+    return [{"kickoff": parse_time(e["date"]), "backup_match_id": e["id"]} for e in data.get("events", [])]
 
 
-def from_espn(s, followed_ids):
+def from_backup(s, followed_ids):
     comp = s["header"]["competitions"][0]
     sides = {c["homeAway"]: c for c in comp["competitors"]}
     home, away = sides["home"], sides["away"]
@@ -76,7 +76,7 @@ def from_espn(s, followed_ids):
     box = {t["team"]["id"]: {x["name"]: x.get("displayValue") for x in t.get("statistics", [])}
            for t in (s.get("boxscore") or {}).get("teams", [])}
     hs, as_ = box.get(hid, {}), box.get(away["team"]["id"], {})
-    for label, key in ESPN_STATS:
+    for label, key in BACKUP_STATS:
         h, a = hs.get(key), as_.get(key)
         if h is None and a is None:
             continue
@@ -91,7 +91,7 @@ def from_espn(s, followed_ids):
 
     league = (s["header"].get("league") or {}).get("name") or ""
     return new_match(
-        source="ESPN", finished=bool(st.get("completed")), status=status_code, pens=pens,
+        source="backup", finished=bool(st.get("completed")), status=status_code, pens=pens,
         kickoff=parse_time(comp["date"]),
         home={"name": hname, "score": gh, "followed": hid in followed_ids},
         away={"name": aname, "score": ga, "followed": away["team"]["id"] in followed_ids},
