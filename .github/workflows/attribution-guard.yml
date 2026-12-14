@@ -1,0 +1,29 @@
+# Server-side gate: fails on any push or pull request that contains AI self-credit,
+# including commits made outside your computer (GitHub web editor, cloud agents).
+name: attribution-guard
+on:
+  push:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Scan commits, files, branch and PR text
+        run: node .github/attribution-guard.cjs ci
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after || github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          REF_NAME: ${{ github.head_ref || github.ref_name }}
