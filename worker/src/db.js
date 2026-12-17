@@ -47,6 +47,8 @@ export const MIGRATIONS = [
       "ALTER TABLE users ADD COLUMN last_seen INTEGER",
     ],
   },
+  // where each person came from: the tag in their invite link (t.me/<bot>?start=github), if any
+  { id: 7, name: "users.source", sql: ["ALTER TABLE users ADD COLUMN source TEXT"] },
 ];
 
 const DONE_ALREADY = /duplicate column|already exists/i;

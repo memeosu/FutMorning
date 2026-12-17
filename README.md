@@ -83,6 +83,8 @@ A friend opens the bot in Telegram and sends `/start`. What happens next depends
 - **Approval**: you get a message with **Approve / Decline / Ban** buttons; nobody gets anything until you approve them.
 - **Closed**: nobody new can join.
 
+**Invite links** can carry a tag, so you know where each person came from: `https://t.me/<your bot>?start=github` or `?start=portfolio` (letters, digits, `-` and `_`, up to 32). The tag is saved when they first join, shown in the owner's join message, in `/users` (with a count per tag) and in a **From** column on the admin page. Links without a tag work as before.
+
 Setting up takes two taps. The welcome message's **Set up in the app** button (or the **Settings** menu button) opens a screen of club crests: tap your teams, tap **Start**. That one step joins them (in Open mode), follows the teams, takes the time zone from their phone and keeps the default window (01:00–08:00); the summary lands in the chat. In the chat itself it's just as short: tap a team, then a city. Teams, time zone and window can all be changed later in the app or with `/settings`. A declined person can't ask again; a removed one can; a banned one is ignored completely.
 
 To stop abuse, whatever the mode: bot accounts are ignored, each person can send at most `MAX_PER_MINUTE` messages or button presses a minute (they're told once to slow down), and anyone who hasn't picked a team 3 days after joining is removed, so drive-by sign-ups don't hold places. Requests you never answered expire after 14 days. Limits are in `worker/wrangler.toml`:

@@ -30,6 +30,12 @@ export async function setSignupMode(env, mode) {
   await env.DB.prepare("INSERT OR REPLACE INTO state (key, value, t) VALUES ('_signup', ?, ?)").bind(JSON.stringify({ mode }), Date.now() + 3650 * 86400e3).run();
 }
 
+// The tag in an invite link (t.me/<bot>?start=github): letters, digits, - and _ only. Anything else is ignored.
+export function cleanSource(arg) {
+  const s = String(arg || "").trim().toLowerCase();
+  return /^[a-z0-9_-]{1,32}$/.test(s) ? s : null;
+}
+
 export function displayName(from) {
   const n = [from?.first_name, from?.last_name].filter(Boolean).join(" ") || "Someone";
   return from?.username ? `${n} (@${from.username})` : n;
@@ -38,7 +44,7 @@ export function displayName(from) {
 const ownerButtons = (rows) => ({ reply_markup: { inline_keyboard: [rows.map(([text, data]) => ({ text, callback_data: data }))] } });
 
 // quiet: the Mini App is doing the set-up, so no onboarding message in the chat
-export async function join(env, chat, from, now = Date.now(), { quiet = false } = {}) {
+export async function join(env, chat, from, now = Date.now(), { quiet = false, source = null } = {}) {
   if (from?.is_bot) return;
   const user = await getUser(env, chat);
   if (user?.status === "banned") return;
@@ -53,19 +59,20 @@ export async function join(env, chat, from, now = Date.now(), { quiet = false } 
   const name = displayName(from);
   const joinedToday = await usedToday(env, "signups", now);
   const open = mode === "open" && joinedToday < lim.signupsPerDay;
-  await env.DB.prepare("INSERT OR REPLACE INTO users (chat_id, name, status, created, last_seen) VALUES (?, ?, ?, ?, ?)")
-    .bind(String(chat), name, open ? "active" : "pending", now, now).run();
+  await env.DB.prepare("INSERT OR REPLACE INTO users (chat_id, name, status, created, last_seen, source) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(String(chat), name, open ? "active" : "pending", now, now, source).run();
+  const via = source ? ` via <b>${esc(source)}</b>` : "";
   const used = await countUsers(env);
   if (open) {
     tally("signups");
     if (!quiet) await startOnboarding(env, { ...(await getUser(env, chat)) }, WELCOME);
-    await send(env, env.TELEGRAM_CHAT_ID, `🆕 <b>${esc(name)}</b> joined (${used}/${lim.users} places).`,
+    await send(env, env.TELEGRAM_CHAT_ID, `🆕 <b>${esc(name)}</b> joined${via} (${used}/${lim.users} places).`,
       ownerButtons([["🗑 Remove", `remove:${chat}`], ["🚫 Ban", `ban:${chat}`]]));
     return;
   }
   await send(env, chat, "👋 Hi! I've asked the owner to let you in. You'll get a message here once you're approved.");
   const why = mode === "open" ? ` · today's ${lim.signupsPerDay} open sign-ups are used` : "";
-  await send(env, env.TELEGRAM_CHAT_ID, `🙋 <b>${esc(name)}</b> wants to use the bot (${used}/${lim.users} places, counting them${why}).`,
+  await send(env, env.TELEGRAM_CHAT_ID, `🙋 <b>${esc(name)}</b>${via} wants to use the bot (${used}/${lim.users} places, counting them${why}).`,
     ownerButtons([["✅ Approve", `approve:${chat}`], ["❌ Decline", `decline:${chat}`], ["🚫 Ban", `ban:${chat}`]]));
 }
 
