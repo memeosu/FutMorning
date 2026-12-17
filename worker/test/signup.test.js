@@ -19,7 +19,8 @@ async function update(u) {
   await worker.fetch(telegramUpdate(env, u), env, ctx);
   await ctx.done();
 }
-const start = (chat, from = { first_name: "Sam" }) => update({ message: { message_id: 50, chat: { id: Number(chat), type: "private" }, from, text: "/start" } });
+const start = (chat, from = { first_name: "Sam" }, text = "/start") => update({ message: { message_id: 50, chat: { id: Number(chat), type: "private" }, from, text } });
+const sourceOf = (chat) => env.DB.prepare("SELECT source FROM users WHERE chat_id = ?").bind(chat).first("source");
 const status = (chat) => env.DB.prepare("SELECT status FROM users WHERE chat_id = ?").bind(chat).first("status");
 const toOwner = () => net.telegram("sendMessage").filter((m) => String(m.chat_id) === OWNER);
 const to = (chat) => net.telegram("sendMessage").filter((m) => String(m.chat_id) === chat);
@@ -115,4 +116,31 @@ test("the sign-up mode chosen on the admin page survives the weekly clean-up", a
   await _test.clearOld(env, Date.now() + 30 * 86400e3);
   const { signupMode } = await import("../src/signup.js");
   assert.equal(await signupMode(env), "closed");
+});
+
+test("the tag in an invite link is saved and shown to the owner", async () => {
+  await setSignupMode(env, "open");
+  await start("42", { first_name: "Sam" }, "/start github");
+  await start("43", { first_name: "Kim" }, "/start Portfolio");
+  await start("44", { first_name: "Lee" }, "/start");
+  await start("45", { first_name: "Max" }, "/start <b>x</b> bad!");
+  assert.equal(await sourceOf("42"), "github");
+  assert.equal(await sourceOf("43"), "portfolio");
+  assert.equal(await sourceOf("44"), null);
+  assert.equal(await sourceOf("45"), null);
+  assert.match(toOwner().find((m) => /Sam/.test(m.text)).text, /joined via <b>github<\/b>/);
+});
+
+test("the tag also shows on a request that waits for approval", async () => {
+  await start("42", { first_name: "Sam" }, "/start portfolio");
+  assert.equal(await status("42"), "pending");
+  assert.match(toOwner().at(-1).text, /via <b>portfolio<\/b> wants to use the bot/);
+});
+
+test("/users counts people by where they joined from", async () => {
+  await setSignupMode(env, "open");
+  await start("42", { first_name: "Sam" }, "/start github");
+  await start("43", { first_name: "Kim" }, "/start github");
+  await update({ message: { message_id: 51, chat: { id: Number(OWNER), type: "private" }, from: { first_name: "Owner" }, text: "/users" } });
+  assert.match(toOwner().at(-1).text, /Joined via: github 2/);
 });

@@ -231,12 +231,12 @@ export function render(d, env, note) {
       pending: btn({ action: "approve", chat: u.chat_id }, "✅ Approve", "primary") + btn({ action: "decline", chat: u.chat_id }, "Decline") + btn({ action: "ban", chat: u.chat_id }, "Ban", "danger"),
       active: btn({ action: "remove", chat: u.chat_id }, "Remove") + btn({ action: "ban", chat: u.chat_id }, "Ban", "danger"),
     }[u.status] || btn({ action: "unban", chat: u.chat_id }, "Let them ask again");
-    return `<tr><td><b>${esc(owner ? `${u.name} (you)` : u.name)}</b><br><span class="muted">${esc(u.chat_id)}</span></td><td>${pill(u.status)}</td>
+    return `<tr><td><b>${esc(owner ? `${u.name} (you)` : u.name)}</b><br><span class="muted">${esc(u.chat_id)}</span></td><td>${pill(u.status)}</td><td>${u.source ? esc(u.source) : '<span class="muted">—</span>'}</td>
       <td class="wrap">${esc(teams) || '<span class="muted">none yet</span>'}</td><td>${esc(u.tz)}<br><span class="muted">${esc(u.window_start)}–${esc(u.window_end)}</span></td>
       <td>${esc(fmt(u.created, ownerTz))}</td><td>${esc(ago(u.last_seen, now))}</td><td>${esc(reportsToday(u))}/${owner ? "∞" : lim.reports}</td><td class="act"><div>${actions}</div></td></tr>`;
   }).join("");
   const usersSection = `<section><h2>Users</h2><p class="hint">Removing frees the place (they can /start again); banning makes the bot ignore them.</p>
-    <div class="scroll"><table><tr><th>Who</th><th>Status</th><th>Teams</th><th>Time zone · window</th><th>Joined</th><th>Last seen</th><th>/report today</th><th></th></tr>${userRows}</table></div></section>`;
+    <div class="scroll"><table><tr><th>Who</th><th>Status</th><th>From</th><th>Teams</th><th>Time zone · window</th><th>Joined</th><th>Last seen</th><th>/report today</th><th></th></tr>${userRows}</table></div></section>`;
 
   const problemRows = problems.map((p) => {
     const status = p.status === "sending" ? "stuck" : "failed";

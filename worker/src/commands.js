@@ -294,8 +294,12 @@ export async function cmdUsers(env) {
   const lines = results.map((u) => {
     const teams = follows.filter((f) => f.chat_id === u.chat_id).map((f) => f.name).join(", ") || "no teams";
     const who = isOwner(env, u.chat_id) ? "you" : esc(u.name);
-    return `• <b>${who}</b>${u.status === "pending" ? " ⏳ waiting" : ""}: ${esc(teams)} · ${esc(u.tz)}`;
+    return `• <b>${who}</b>${u.status === "pending" ? " ⏳ waiting" : ""}: ${esc(teams)} · ${esc(u.tz)}${u.source ? ` · via ${esc(u.source)}` : ""}`;
   });
+  const bySource = {};
+  for (const u of results) if (u.source) bySource[u.source] = (bySource[u.source] || 0) + 1;
+  const from = Object.entries(bySource).map(([s, n]) => `${esc(s)} ${n}`).join(" · ");
+  if (from) lines.push("", `Joined via: ${from}`);
   lines.push("", "Everything else (bans, failed messages, quotas): /admin");
   const buttons = results.filter((u) => !isOwner(env, u.chat_id))
     .map((u) => [{ text: `🗑 Remove ${u.name}`.slice(0, 60), callback_data: `remove:${u.chat_id}` }]);

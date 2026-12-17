@@ -7,7 +7,7 @@ import { onboardAction, onboardText, startOnboarding } from "./onboarding.js";
 import { showTable } from "./pictures.js";
 import { startReport } from "./runs.js";
 import { CLEAR_CONFIRM, clearAction, cmdSettings, settingsAction } from "./settings.js";
-import { join, overLimit } from "./signup.js";
+import { cleanSource, join, overLimit } from "./signup.js";
 import { remember, send, tg } from "./telegram.js";
 import { esc } from "./util.js";
 
@@ -83,7 +83,7 @@ export async function handleUpdate(update, env) {
   const arg = m ? m[2].trim() : "";
 
   if (!active) {
-    if (cmd === "start") return join(env, chat, msg.from);
+    if (cmd === "start") return join(env, chat, msg.from, Date.now(), { source: cleanSource(arg) });
     if (user?.status === "pending") return send(env, chat, "⏳ Still waiting for the owner to approve you.");
     if (user?.status === "declined") return;
     return tg(env, "sendMessage", { chat_id: chat, text: "Send /start to ask for access." });
