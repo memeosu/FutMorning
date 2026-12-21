@@ -11,7 +11,7 @@ from futmorning import cli
 from futmorning.ledger import Ledger
 
 KO = at("2026-11-29T20:00:00+00:00")  # 04:00 Singapore
-NOW = at("2026-11-30T01:00:00+00:00")  # 09:00 Singapore: an hour after the window, still delivering
+NOW = at("2026-11-30T01:00:00+00:00")  # 09:00 Singapore: 5 hours after kickoff, still delivering
 
 
 def match(kickoff=KO, match_id=4002, teams=(REAL,)):
@@ -86,26 +86,28 @@ def sent(chat, kind, key=match()["key"]):
 
 # --- the hourly run -------------------------------------------------------------------------------
 
-def test_a_finished_match_goes_to_followers_whose_window_it_is_in(env):
-    london = user("2", tz="Europe/London", start="00:00", end="08:00")  # 20:00 London: the evening before
+def test_a_finished_match_goes_to_everyone_who_follows_the_team(env):
+    london = user("2", tz="Europe/London")  # 20:00 London: an evening match there
     r = Run(env, [user("1"), london], [match()])
     cli.main()
-    assert r.built == [(match()["key"], ["1"], False, False)]
+    assert r.built == [(match()["key"], ["1", "2"], False, False)]
     assert r.delivered == [([match()["key"]], False)]
     assert (r.saved_state, r.saved_messages, r.pictures) == (1, 1, 1)
 
 
-def test_a_match_that_kicked_off_just_before_the_window_isnt_sent(env):
-    early = match(at("2026-11-29T16:30:00+00:00"), 4001)  # 00:30 Singapore, the window opens at 01:00
-    r = Run(env, [user("1")], [early, match()])
+def test_a_match_is_sent_whatever_time_it_kicked_off(env):
+    evening = match(at("2026-11-29T14:00:00+00:00"), 4001)  # 22:00 Singapore
+    late = match(at("2026-11-29T16:30:00+00:00"), 4003)     # 00:30 Singapore
+    r = Run(env, [user("1")], [evening, late, match()])
     cli.main()
-    assert [b[0] for b in r.built] == [match()["key"]]
+    assert [b[0] for b in r.built] == [evening["key"], late["key"], match()["key"]]
 
 
-def test_nobody_at_their_delivery_time_means_nothing_is_looked_up(env):
-    r = Run(env, [user("1")], [match()], now=at("2026-11-29T14:00:00+00:00"))  # 22:00 Singapore
+def test_a_match_over_twelve_hours_ago_is_left_alone(env):
+    r = Run(env, [user("1")], [match()], now=KO + timedelta(hours=12))
     cli.main()
-    assert r.finds == [] and r.built == [] and r.delivered == []
+    assert r.built == []
+    assert r.finds[0][1] == KO  # only kickoffs from the last 12 hours are looked up
 
 
 def test_people_without_a_team_are_left_out(env):

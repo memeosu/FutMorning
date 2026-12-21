@@ -8,7 +8,7 @@ import { UPDATING, dropImages, expectedPictures, sendPicture, showTable, storedI
 import { requestRedraw, startReport } from "./runs.js";
 import { applyDecision } from "./signup.js";
 import { send, tg } from "./telegram.js";
-import { chunk, esc, findTimezone, fmtDate, fmtTime, kickoffInWindow, pad, padEnd, sameName, shortName, toMin, until } from "./util.js";
+import { chunk, esc, findTimezone, fmtDate, fmtTime, pad, padEnd, sameName, shortName, until } from "./util.js";
 
 // The owner's ✅ / ❌ / 🗑 / 🚫 buttons: do it, and turn the message into what happened.
 export async function decide(env, q, action, chat) {
@@ -41,7 +41,7 @@ export async function cmdNext(env, user, arg, all = false) {
     }
     updating = await requestRedraw(env).catch(() => false) || Boolean(pic);
   }
-  const { mine, teams } = await targetTeams(env, user, arg);
+  const { teams } = await targetTeams(env, user, arg);
   const lines = [];
   for (const t of teams) {
     const fx = nextFixture(await primaryTeam(t.teamId));
@@ -51,12 +51,10 @@ export async function cmdNext(env, user, arg, all = false) {
     }
     const ko = new Date(fx.status.utcTime);
     const home = fx.home.id === t.teamId;
-    const inWindow = mine.some((x) => x.teamId === t.teamId) && kickoffInWindow(ko, user);
     lines.push(
       `📅 <b>${esc(t.name)}</b> v ${esc(fx.opponent.name)} (${home ? "H" : "A"})\n` +
         `${fmtDate(ko, user.tz)} · ${fx.status.started ? "🔴 playing now" : `in ${until(ko)}`}` +
-        (fx.tournament?.name ? ` · ${esc(fx.tournament.name)}` : "") +
-        (inWindow ? `\n🌅 Report and highlights by ${user.window_end}` : ""),
+        (fx.tournament?.name ? ` · ${esc(fx.tournament.name)}` : ""),
     );
   }
   await send(env, user.chat_id, lines.join("\n\n") + (updating ? `\n\n${UPDATING}` : ""));
@@ -200,7 +198,7 @@ export async function cmdTeams(env, user) {
   await send(env, user.chat_id,
     `<b>Your teams</b>\n${lines.join("\n") || "None yet: try /follow Real Madrid"}\n\n` +
       `🕐 ${esc(user.tz)} (now ${fmtTime(new Date(), user.tz)})\n` +
-      `🌅 Matches kicking off ${user.window_start}–${user.window_end}, sent by ${user.window_end}`);
+      "📬 Every match: the card and highlights as soon as it's over");
 }
 
 export const HIGHLIGHTS = "🎬 Highlights: a video in the chat where one is available, otherwise a link to the official highlights on YouTube.";
@@ -258,7 +256,7 @@ export async function cmdTimezone(env, user, arg) {
   const tz = findTimezone(arg);
   if (!tz) return send(env, user.chat_id, `I don't know "${esc(arg)}". Try a big city near you, e.g. <code>/timezone London</code>.`);
   await setTimezone(env, user, tz);
-  await send(env, user.chat_id, `🕐 Time zone set to <b>${esc(tz)}</b> (now ${fmtTime(new Date(), tz)}).\nReports for kickoffs ${user.window_start}–${user.window_end} your time arrive by ${user.window_end}.`);
+  await send(env, user.chat_id, `🕐 Time zone set to <b>${esc(tz)}</b> (now ${fmtTime(new Date(), tz)}). Kickoff times are shown in it.`);
 }
 
 export async function setTimezone(env, user, tz) {
@@ -267,24 +265,12 @@ export async function setTimezone(env, user, tz) {
   await dropImages(env, user.chat_id);
 }
 
-export async function setWindow(env, user, start, end) {
-  await env.DB.prepare("UPDATE users SET window_start = ?, window_end = ? WHERE chat_id = ?").bind(start, end, user.chat_id).run();
-  Object.assign(user, { window_start: start, window_end: end });
-  await dropImages(env, user.chat_id);
-}
+// There's no morning window any more: every match is sent as soon as it's over.
+// /window stays so old habits and menus get an answer.
+export const NO_WINDOW = "📬 There's no time window any more: you get every match of your teams, the card and highlights as soon as it's over.";
 
-export async function cmdWindow(env, user, arg) {
-  const m = arg.match(/^(\d{1,2})[:.]?(\d{2})\s*(?:-|–|to)\s*(\d{1,2})[:.]?(\d{2})$/i);
-  if (!m) {
-    return send(env, user.chat_id, `Your window: kickoffs <b>${user.window_start}–${user.window_end}</b>, sent by ${user.window_end}.\nChange it like <code>/window 01:00-08:00</code>.`);
-  }
-  const fmt = (h, mm) => `${String(h).padStart(2, "0")}:${mm}`;
-  const start = fmt(Number(m[1]), m[2]), end = fmt(Number(m[3]), m[4]);
-  if (Number(m[1]) > 23 || Number(m[3]) > 23 || Number(m[2]) > 59 || Number(m[4]) > 59 || toMin(end) - toMin(start) < 60) {
-    return send(env, user.chat_id, "The window must be at least an hour within one day, e.g. <code>/window 01:00-08:00</code>.");
-  }
-  await setWindow(env, user, start, end);
-  await send(env, user.chat_id, `🌅 You'll get matches kicking off <b>${start}–${end}</b> (${esc(user.tz)}), sent by ${end}.`);
+export function cmdWindow(env, user) {
+  return send(env, user.chat_id, NO_WINDOW);
 }
 
 export async function cmdUsers(env) {

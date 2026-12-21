@@ -29,14 +29,14 @@ TARGET_VIDEO = 44 * 1024 * 1024       # what we aim for when shrinking
 
 
 # The Cloudflare Worker (BOT_API_URL + BOT_API_KEY) keeps the approved users,
-# each with their own teams, time zone and window.
+# each with their own teams and time zone.
 BOT_API = os.getenv("BOT_API_URL", "").rstrip("/")
 
 
 FINISH_AFTER = timedelta(minutes=105)  # a match can't be over sooner after kickoff: send as soon as it finishes
 
 
-DELIVER_FOR = timedelta(hours=5)   # and keep checking for late videos this long after
+DELIVER_FOR = timedelta(hours=12)  # after kickoff: keep checking for late videos this long
 
 
 def load_config():

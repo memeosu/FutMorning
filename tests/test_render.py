@@ -47,4 +47,4 @@ def test_digest_picture():
     groups = [{"league": "LaLiga", "league_id": 87, "rows": [
         {"home": {"name": "Real Madrid", "id": 8633, "score": 2}, "away": {"name": "Barcelona", "id": 8634, "score": 1},
          "color": (255, 255, 255), "result": "W", "note": "04:00", "motm": "Player of the match: Vinícius 8.9"}]}]
-    png_size(render.digest_image("Overnight results", "Mon 30 Nov · 1 matches", groups))
+    png_size(render.digest_image("Latest results", "Mon 30 Nov · 1 matches", groups))

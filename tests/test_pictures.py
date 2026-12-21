@@ -33,7 +33,7 @@ def test_week_days(cfg):
     today = days[0]["rows"][0]
     assert today["home"]["name"] == "Girona" and today["time"] == "19:00"
     assert days[2]["rows"][0]["time"] == "TBC"
-    assert days[1]["rows"][0]["morning"] is True  # 04:00 Singapore
+    assert "morning" not in days[1]["rows"][0]  # every match is sent: nothing to mark
 
 
 def test_user_pictures_raise_when_data_is_missing(cfg, patch):

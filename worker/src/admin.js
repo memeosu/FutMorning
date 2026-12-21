@@ -100,7 +100,7 @@ async function startSession(env, now) {
 
 const DELIVERY_ACTIONS = {
   dismiss: ["dismissed", ["failed", "sending"]], // stop trying: counts as done
-  retry: ["failed", ["sending", "dismissed"]],   // stuck or dismissed: the next run in their morning sends it
+  retry: ["failed", ["sending", "dismissed"]],   // stuck or dismissed: the next run sends it
 };
 
 export async function adminAction(env, form, now = Date.now()) {
@@ -116,7 +116,7 @@ export async function adminAction(env, form, now = Date.now()) {
     const [to, from] = DELIVERY_ACTIONS[action];
     const r = await env.DB.prepare(`UPDATE deliveries SET status = ?, t = ? WHERE match_key = ? AND chat_id = ? AND kind = ? AND item = ? AND status IN (${from.map(() => "?").join(", ")})`)
       .bind(to, now, String(form.get("match")), String(form.get("chat")), String(form.get("kind")), String(form.get("item") || ""), ...from).run();
-    return r.meta.changes ? (action === "dismiss" ? "Dismissed: it won't be tried again" : "It'll be sent by the next run in their morning") : "Nothing to change";
+    return r.meta.changes ? (action === "dismiss" ? "Dismissed: it won't be tried again" : "It'll be sent by the next run") : "Nothing to change";
   }
   if (action === "run") {
     await dispatchRun(env);
@@ -232,11 +232,11 @@ export function render(d, env, note) {
       active: btn({ action: "remove", chat: u.chat_id }, "Remove") + btn({ action: "ban", chat: u.chat_id }, "Ban", "danger"),
     }[u.status] || btn({ action: "unban", chat: u.chat_id }, "Let them ask again");
     return `<tr><td><b>${esc(owner ? `${u.name} (you)` : u.name)}</b><br><span class="muted">${esc(u.chat_id)}</span></td><td>${pill(u.status)}</td><td>${u.source ? esc(u.source) : '<span class="muted">—</span>'}</td>
-      <td class="wrap">${esc(teams) || '<span class="muted">none yet</span>'}</td><td>${esc(u.tz)}<br><span class="muted">${esc(u.window_start)}–${esc(u.window_end)}</span></td>
+      <td class="wrap">${esc(teams) || '<span class="muted">none yet</span>'}</td><td>${esc(u.tz)}</td>
       <td>${esc(fmt(u.created, ownerTz))}</td><td>${esc(ago(u.last_seen, now))}</td><td>${esc(reportsToday(u))}/${owner ? "∞" : lim.reports}</td><td class="act"><div>${actions}</div></td></tr>`;
   }).join("");
   const usersSection = `<section><h2>Users</h2><p class="hint">Removing frees the place (they can /start again); banning makes the bot ignore them.</p>
-    <div class="scroll"><table><tr><th>Who</th><th>Status</th><th>From</th><th>Teams</th><th>Time zone · window</th><th>Joined</th><th>Last seen</th><th>/report today</th><th></th></tr>${userRows}</table></div></section>`;
+    <div class="scroll"><table><tr><th>Who</th><th>Status</th><th>From</th><th>Teams</th><th>Time zone</th><th>Joined</th><th>Last seen</th><th>/report today</th><th></th></tr>${userRows}</table></div></section>`;
 
   const problemRows = problems.map((p) => {
     const status = p.status === "sending" ? "stuck" : "failed";
@@ -246,7 +246,7 @@ export function render(d, env, note) {
       <td class="wrap">${esc(p.error || "")}</td><td>${esc(ago(p.t, now))}</td>
       <td class="act"><div>${status === "stuck" ? btn({ action: "retry", ...keys }, "Send again") : ""}${btn({ action: "dismiss", ...keys }, "Dismiss")}</div></td></tr>`;
   }).join("");
-  const deliveries = `<section><h2>Deliveries</h2><p class="hint">Failed messages are tried again by the next run in that person's morning. "Stuck" means a run died while sending, so it may or may not have arrived: it isn't resent unless you say so.</p>
+  const deliveries = `<section><h2>Deliveries</h2><p class="hint">Failed messages are tried again by the next run. "Stuck" means a run died while sending, so it may or may not have arrived: it isn't resent unless you say so.</p>
     ${problems.length ? `<div class="scroll"><table><tr><th>Match</th><th>To</th><th>What</th><th>Status</th><th>Tries</th><th>Error</th><th>When</th><th></th></tr>${problemRows}</table></div>` : '<p class="empty">Nothing failed in the last 3 days.</p>'}
     <p class="hint" style="margin-top:12px">Last 3 days: ${Object.entries(counts).map(([s, n]) => `${pill(s)} ${esc(n)}`).join(" ") || "nothing sent"}</p></section>`;
 

@@ -255,7 +255,7 @@ def user_result(mu):
 
 
 def digest_groups(u, items, cfg):
-    """This user's overnight results grouped by league: their first-followed team's league first."""
+    """This user's new results grouped by league: their first-followed team's league first."""
     order = {t["team_id"]: i for i, t in enumerate(u["teams"])}
     tz = u["zone"]
     groups = {}
@@ -306,10 +306,10 @@ def send_digest(u, items, cfg, dry):
     groups = digest_groups(u, items, cfg)
     n = sum(len(g["rows"]) for g in groups)
     today = datetime.now(timezone.utc).astimezone(u["zone"])
-    caption = ("🌅 <b>Overnight results</b>\n" + "\n".join(r["_caption"] for g in groups for r in g["rows"]))[:1000]
+    caption = ("📋 <b>Latest results</b>\n" + "\n".join(r["_caption"] for g in groups for r in g["rows"]))[:1000]
     try:
         from futmorning import render
-        png = render.digest_image("Overnight results", f"{today.strftime('%a %d %b')} · {n} matches", groups)
+        png = render.digest_image("Latest results", f"{today.strftime('%a %d %b')} · {n} matches", groups)
     except Exception as e:  # never let the summary block the reports
         print(f"  warning: couldn't draw the digest, sending text: {type(e).__name__}: {e}")
         tg_send(caption, u["chat_id"], dry)

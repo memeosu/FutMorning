@@ -14,7 +14,7 @@ import { esc } from "./util.js";
 export function help(u) {
   return [
     "<b>Commands</b>",
-    "/settings: your teams, their order and your morning window, with buttons",
+    "/settings: your teams and their order, with buttons",
     "/clear: delete the bot's messages and your commands from this chat",
     "/next: next match for each of your teams",
     "/last: last result, with a button for the full card + highlights",
@@ -23,10 +23,9 @@ export function help(u) {
     "/follow <i>team</i>: e.g. <code>/follow Liverpool</code>",
     "/unfollow <i>team</i>: stop following",
     "/timezone <i>city</i>: e.g. <code>/timezone London</code>",
-    "/window <i>from-to</i>: which kickoffs you get, e.g. <code>/window 01:00-08:00</code>",
     "/report: the full card + highlights of your latest match now (add a team name for another)",
     "",
-    `Every morning, matches that kicked off ${u.window_start}–${u.window_end} (${esc(u.tz)}) arrive by ${u.window_end}.`,
+    `Every match of your teams arrives as soon as it's over (times in ${esc(u.tz)}).`,
     "Add a team name to /next, /last or /table to ask about any team, e.g. <code>/table Arsenal</code>.",
   ].join("\n");
 }

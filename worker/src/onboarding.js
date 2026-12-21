@@ -1,14 +1,12 @@
-// Onboarding in the chat: a team, then the time zone, and done (the window starts at the default;
-// /settings changes it). The Mini App does the same in two taps.
+// Onboarding in the chat: a team, then the time zone, and done. The Mini App does the same in two taps.
 
-import { HIGHLIGHTS, followTeam, setTimezone, setWindow } from "./commands.js";
+import { HIGHLIGHTS, followTeam, setTimezone } from "./commands.js";
 import { getFollows } from "./db.js";
 import { searchTeams } from "./primary.js";
-import { WINDOWS } from "./settings.js";
 import { appButton, send, tg } from "./telegram.js";
 import { chunk, esc, findTimezone, fmtTime, validTz } from "./util.js";
 
-// New users choose teams, time zone and window with buttons (callback data "ob:<step>[:arg][:s]").
+// New users choose teams and time zone with buttons (callback data "ob:<step>[:arg][:s]").
 // ":s" marks a single choice (/follow or /timezone without text): confirm and stop, no further steps.
 // users.onboard holds the step waiting for typed text ("team", "tz", with ":s" for a single choice).
 export const POPULAR = [
@@ -58,7 +56,7 @@ export function tzStep(user, solo = true) {
   })), 2);
   rows.push([{ text: "🔎 Other city", callback_data: `ob:tzfind${s}` }]);
   const here = ZONES.some(([, tz]) => tz === user.tz) ? "" : `\nNow: <b>${esc(user.tz)}</b> (${fmtTime(now, user.tz)}).`;
-  return { text: `🕐 ${solo ? "Where are you?" : "Last step: where are you?"} Reports arrive by ${esc(user.window_end)} your time.${here}`, reply_markup: { inline_keyboard: rows } };
+  return { text: `🕐 ${solo ? "Where are you?" : "Last step: where are you?"} Kickoff times are shown in your time.${here}`, reply_markup: { inline_keyboard: rows } };
 }
 
 export async function doneStep(env, user) {
@@ -68,9 +66,8 @@ export async function doneStep(env, user) {
     "",
     `⚽ Teams: ${teams.join(", ") || "none yet (add one with /follow Real Madrid)"}`,
     `🕐 Time zone: ${esc(user.tz)} (now ${fmtTime(new Date(), user.tz)})`,
-    `🌅 Reports by ${user.window_end}, for kickoffs from ${user.window_start} (change it in /settings)`,
     "",
-    "Each morning, for the matches in your window:",
+    "For every match of your teams, as soon as it's over:",
     "• the match card",
     "• lineups with player ratings",
     "• the highlights video, or a link where there's no video",
@@ -131,17 +128,13 @@ export async function onboardAction(env, user, [step, arg, flag], q) {
     await setOnboard(env, user, null);
     await setTimezone(env, user, arg);
     await edit(solo ? { text: tzDone(user) } : await doneStep(env, user));
-  } else if (step === "w") {
-    const w = WINDOWS[Number(arg)];
-    if (!w) return "";
-    const [start, end] = w.split("-");
-    await setWindow(env, user, start, end);
+  } else if (step === "w") { // a window button on an old onboarding message: there's no window to pick now
     await edit(await doneStep(env, user));
   }
   return "";
 }
 
-export const tzDone = (user) => `🕐 Time zone set to <b>${esc(user.tz)}</b> (now ${fmtTime(new Date(), user.tz)}).\nReports for kickoffs ${user.window_start}–${user.window_end} your time arrive by ${user.window_end}.`;
+export const tzDone = (user) => `🕐 Time zone set to <b>${esc(user.tz)}</b> (now ${fmtTime(new Date(), user.tz)}). Kickoff times are shown in it.`;
 
 // Plain text while a step is waiting for it.
 export async function onboardText(env, user, text) {

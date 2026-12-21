@@ -1,8 +1,8 @@
 name: Football report
 
 # No schedule here: the Cloudflare Worker checks hourly and starts this run only
-# when someone's morning delivery is due and something is still to send (an hour
-# before their window ends, until 5 hours after). /report starts it too.
+# when a followed team's match is over and something is still to send (from full
+# time until 12 hours after kickoff). /report starts it too.
 on:
   workflow_dispatch:
     inputs:

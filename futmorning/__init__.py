@@ -1,9 +1,9 @@
-"""FutMorning: each person's overnight football, in Telegram by breakfast.
+"""FutMorning: each person's football matches, in Telegram as soon as they're over.
 
 The modules, in the order a run uses them:
   config      timings, limits and settings.json
   store       the Cloudflare Worker's API: users and what was sent
-  schedule    morning windows
+  schedule    which matches are due now
   matches     the followed teams' matches (primary, backup)
   delivery    builds each match once and sends it to its followers
   report      text report and captions

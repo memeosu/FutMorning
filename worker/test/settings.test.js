@@ -30,18 +30,18 @@ const names = () => env.DB.prepare("SELECT name FROM follows WHERE chat_id = ? O
   .bind(OWNER).all().then((r) => r.results.map((t) => t.name));
 const answer = (calls) => only(calls, "answerCallbackQuery")[0]?.text;
 
-test("/settings lists the teams in order with their buttons, and ticks the current window", async () => {
+test("/settings lists the teams in order with their buttons, and says every match is sent", async () => {
   const [view] = only(await say("/settings"), "sendMessage");
   assert.match(view.text, /1\. Real Madrid\n2\. Barcelona\n3\. Liverpool/);
-  assert.match(view.text, /kickoffs 01:00–08:00, sent by 08:00/);
+  assert.match(view.text, /Every match: the card and highlights as soon as it's over/);
+  assert.doesNotMatch(view.text, /kickoffs \d/);
   const rows = view.reply_markup.inline_keyboard;
   const teamRows = rows.filter((r) => r.some((b) => /^st:(up|rm):/.test(b.callback_data || "")));
   assert.deepEqual(teamRows.slice(0, 2), [
     [{ text: "✖️ Real Madrid", callback_data: "st:rm:8633" }], // the first can't move up
     [{ text: "⬆️ Barcelona", callback_data: "st:up:8634" }, { text: "✖️ Barcelona", callback_data: "st:rm:8634" }],
   ]);
-  const windows = rows.flat().filter((b) => (b.callback_data || "").startsWith("st:win:"));
-  assert.deepEqual(windows.map((b) => b.text), ["00:00–08:00", "✓ 01:00–08:00", "02:00–09:00", "05:00–11:00"]);
+  assert.equal(rows.flat().filter((b) => (b.callback_data || "").startsWith("st:win:")).length, 0);
 });
 
 test("/settings with no teams says how to follow one", async () => {
@@ -81,20 +81,13 @@ test("a button for a team already dropped says so", async () => {
   assert.equal(answer(await press("st:rm:8634:yes")), "That team isn't in your list any more.");
 });
 
-test("a window button sets the window and drops the old pictures", async () => {
-  await env.DB.prepare("INSERT INTO images (key, id, title, pos, png, t) VALUES (?, 'p', '', 0, x'00', 0)").bind(`next:${OWNER}`).run();
-  const calls = await press("st:win:0200-0900");
-  const u = await env.DB.prepare("SELECT window_start, window_end FROM users WHERE chat_id = ?").bind(OWNER).first();
-  assert.deepEqual([u.window_start, u.window_end], ["02:00", "09:00"]);
-  assert.equal(answer(calls), "Morning window 02:00–09:00");
-  assert.match(only(calls, "editMessageText")[0].text, /kickoffs 02:00–09:00/);
-  assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM images").first()).n, 0);
-});
-
-test("a malformed window button changes nothing", async () => {
-  assert.equal(answer(await press("st:win:9am-5pm")), undefined);
-  const u = await env.DB.prepare("SELECT window_start, window_end FROM users WHERE chat_id = ?").bind(OWNER).first();
-  assert.deepEqual([u.window_start, u.window_end], ["01:00", "08:00"]);
+test("a window button on an old /settings message explains and changes nothing", async () => {
+  for (const data of ["st:win:0200-0900", "st:win:9am-5pm"]) {
+    const calls = await press(data);
+    assert.match(answer(calls), /no time window any more/);
+    const u = await env.DB.prepare("SELECT window_start, window_end FROM users WHERE chat_id = ?").bind(OWNER).first();
+    assert.deepEqual([u.window_start, u.window_end], ["01:00", "08:00"]);
+  }
 });
 
 test("someone who isn't an active user can't press settings buttons", async () => {

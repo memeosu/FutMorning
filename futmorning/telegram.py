@@ -178,7 +178,7 @@ def tg_send(text, chat, dry=False):
 
 
 def save_messages():
-    """Tell the Worker the ids of the messages sent; it deletes them the next morning."""
+    """Tell the Worker the ids of the messages sent; it deletes them the next day."""
     if _sent_messages and BOT_API:
         items = [{"chat_id": m["chat"], "message_id": m["id"],
                   "t": int(parse_time(m["sent"]).timestamp() * 1000)} for m in _sent_messages if m["chat"]]

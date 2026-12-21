@@ -1,12 +1,10 @@
 // /settings and /clear.
 
-import { setWindow } from "./commands.js";
+import { NO_WINDOW } from "./commands.js";
 import { getFollows } from "./db.js";
 import { dropImages } from "./pictures.js";
 import { appButton, send, tg } from "./telegram.js";
 import { esc } from "./util.js";
-
-export const WINDOWS = ["00:00-08:00", "01:00-08:00", "02:00-09:00", "05:00-11:00"];
 
 export async function settingsView(env, user) {
   const teams = await getFollows(env, user.chat_id);
@@ -16,7 +14,7 @@ export async function settingsView(env, user) {
     "<b>Your teams</b> (the first leads your digest and tables)",
     ...(teams.length ? teams.map((t, i) => `${i + 1}. ${esc(t.name)}`) : ["None yet: /follow Real Madrid"]),
     "",
-    `🌅 <b>Morning window</b>: kickoffs ${user.window_start}–${user.window_end}, sent by ${user.window_end}`,
+    "📬 Every match: the card and highlights as soon as it's over",
     `🕐 <b>Time zone</b>: ${esc(user.tz)} (change with <code>/timezone London</code>)`,
     "",
     "Add a team with <code>/follow Liverpool</code>.",
@@ -26,9 +24,6 @@ export async function settingsView(env, user) {
     { text: `✖️ ${t.name}`, callback_data: `st:rm:${t.teamId}` },
   ]);
   if (appButton(env)) rows.unshift(appButton(env, "⚙️ Open settings app"));
-  const current = `${user.window_start}-${user.window_end}`;
-  rows.push(WINDOWS.map((w) => ({ text: (w === current ? "✓ " : "") + w.replace("-", "–"), callback_data: `st:win:${w.replace(/:/g, "")}` })).slice(0, 2));
-  rows.push(WINDOWS.map((w) => ({ text: (w === current ? "✓ " : "") + w.replace("-", "–"), callback_data: `st:win:${w.replace(/:/g, "")}` })).slice(2));
   rows.push([
     { text: "🧹 Clear chat", callback_data: "clr:ask" },
   ]);
@@ -71,12 +66,8 @@ export async function settingsAction(env, user, [what, arg, confirm], messageId)
       note = `Stopped following ${teams[i].name}`;
     }
     await dropImages(env, user.chat_id);
-  } else if (what === "win") {
-    const m = (arg || "").match(/^(\d{2})(\d{2})-(\d{2})(\d{2})$/);
-    if (!m) return "";
-    const start = `${m[1]}:${m[2]}`, end = `${m[3]}:${m[4]}`;
-    await setWindow(env, user, start, end);
-    note = `Morning window ${start}–${end}`;
+  } else if (what === "win") { // a window button on an old /settings message
+    note = NO_WINDOW.replace(/<[^>]+>/g, "").slice(0, 190);
   }
   const v = await settingsView(env, user);
   await tg(env, "editMessageText", { chat_id: user.chat_id, message_id: messageId, text: v.text, parse_mode: "HTML", reply_markup: v.reply_markup })

@@ -74,21 +74,13 @@ test("/last without a followed team says how to follow one", async () => {
 
 // --- /next ------------------------------------------------------------------------------------------
 
-test("/next names the next match and promises the morning report when it's in the window", async () => {
+test("/next names the next match, whatever time it kicks off", async () => {
   await follow(8633, "Real Madrid");
   const [answer] = await say("/next");
   // Girona v Real Madrid (7 Dec) is over; Real Madrid v Olympiacos is 9 Dec 20:00 UTC, 04:00 in Singapore
   assert.match(answer.text, /📅 <b>Real Madrid<\/b> v Olympiacos \(H\)/);
   assert.match(answer.text, /in 1d 20h · Champions League/);
-  assert.match(answer.text, /🌅 Report and highlights by 08:00/);
-});
-
-test("/next leaves the promise out for a kickoff outside the window", async () => {
-  await env.DB.prepare("UPDATE users SET tz = 'Europe/London' WHERE chat_id = ?").bind(OWNER).run(); // 20:00 in London
-  await follow(8633, "Real Madrid");
-  const [answer] = await say("/next");
-  assert.match(answer.text, /Olympiacos/);
-  assert.doesNotMatch(answer.text, /🌅/);
+  assert.doesNotMatch(answer.text, /🌅|by 08:00/);
 });
 
 test("/next without a picture answers in text and asks for one to be drawn", async () => {
@@ -213,25 +205,12 @@ test("/timezone with an unknown place keeps the old zone", async () => {
   assert.equal((await userRow()).tz, "Asia/Singapore");
 });
 
-test("/window accepts the ways people write a time range", async () => {
-  for (const [typed, start, end] of [["2-9", null, null], ["2:00-9:00", "02:00", "09:00"], ["0530 to 1100", "05:30", "11:00"], ["06.00–07.00", "06:00", "07:00"]]) {
-    await env.DB.prepare("UPDATE users SET window_start = '01:00', window_end = '08:00' WHERE chat_id = ?").bind(OWNER).run();
-    await say(`/window ${typed}`);
-    const u = await userRow();
-    assert.deepEqual([u.window_start, u.window_end], start ? [start, end] : ["01:00", "08:00"], typed);
-  }
-});
-
-test("/window refuses a range that's backwards, under an hour or not a time", async () => {
-  for (const typed of ["08:00-07:00", "07:30-08:00", "24:00-25:00", "07:60-09:00"]) {
-    const [answer] = await say(`/window ${typed}`);
-    assert.match(answer.text, /at least an hour within one day/, typed);
+test("/window says there's no window any more and changes nothing", async () => {
+  for (const typed of ["/window 2-9", "/window 02:00-09:00", "/window"]) {
+    const [answer] = await say(typed);
+    assert.match(answer.text, /no time window any more: you get every match/, typed);
   }
   const u = await userRow();
   assert.deepEqual([u.window_start, u.window_end], ["01:00", "08:00"]);
 });
 
-test("/window alone shows the current window", async () => {
-  const [answer] = await say("/window");
-  assert.match(answer.text, /Your window: kickoffs <b>01:00–08:00<\/b>/);
-});

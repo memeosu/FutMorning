@@ -99,6 +99,29 @@ test("chat onboarding is a team, then the time zone, and done", async () => {
   assert.match(done.text, /Europe\/London/);
 });
 
+test("onboarding: a typed city sets the zone, and an old window button just finishes", async () => {
+  await update(message(OWNER, "/start"));
+  await update(button(OWNER, "ob:t:8633"));
+  await update(button(OWNER, "ob:next"));
+  await update(button(OWNER, "ob:tzfind"));
+  assert.match(net.telegram("editMessageText").at(-1).text, /Type your city/);
+  await update(button(OWNER, "ob:tzback"));
+  assert.match(net.telegram("editMessageText").at(-1).text, /where are you\?/);
+  await update(button(OWNER, "ob:tzfind"));
+  await update(message(OWNER, "Atlantis"));
+  assert.match(net.telegram("sendMessage").at(-1).text, /I don't know "Atlantis"/);
+  await update(message(OWNER, "Tokyo"));
+  const done = net.telegram("sendMessage").at(-1);
+  assert.match(done.text, /You're all set!/);
+  assert.match(done.text, /as soon as it's over/);
+  assert.equal((await env.DB.prepare("SELECT tz FROM users WHERE chat_id = ?").bind(OWNER).first()).tz, "Asia/Tokyo");
+
+  await update(button(OWNER, "ob:w:0100-0800"));
+  assert.match(net.telegram("editMessageText").at(-1).text, /You're all set!/);
+  const u = await env.DB.prepare("SELECT window_start, window_end FROM users WHERE chat_id = ?").bind(OWNER).first();
+  assert.deepEqual([u.window_start, u.window_end], ["01:00", "08:00"]);
+});
+
 test("only the owner can approve", async () => {
   await update(message("42", "/start"));
   await update(message("43", "/start"));
@@ -112,10 +135,10 @@ test("the bot turns people away when it's full", async () => {
   assert.match(last.text, /full/);
 });
 
-test("a run starts only when a finished match in someone's window still needs sending", async () => {
+test("a run starts only when a finished match still needs sending", async () => {
   await env.DB.prepare("INSERT INTO follows (chat_id, fotmob, name) VALUES (?, 8633, 'Real Madrid')").bind(OWNER).run();
-  // Juventus v Real Madrid finished at 04:00 Singapore time, inside the 01:00-08:00 window
-  const now = Date.parse("2026-12-03T00:30:00Z"); // 08:30 Singapore
+  // Juventus v Real Madrid kicked off 2 Dec 20:00 UTC and is over
+  const now = Date.parse("2026-12-03T00:30:00Z");
   let r = await _test.maybeStartRun(env, now, true);
   assert.equal(r.started, true);
   assert.deepEqual(net.dispatches(), [{ ref: "main", inputs: {} }]);
@@ -125,6 +148,18 @@ test("a run starts only when a finished match in someone's window still needs se
   r = await _test.maybeStartRun(env, now, false);
   assert.equal(r.started, false);
   assert.deepEqual(r.pending, []);
+});
+
+test("a match is sent as soon as it's over, whatever time it kicked off where you are", async () => {
+  // 20:00 in London: outside the old 01:00-08:00 morning window
+  await env.DB.prepare("UPDATE users SET tz = 'Europe/London' WHERE chat_id = ?").bind(OWNER).run();
+  await env.DB.prepare("INSERT INTO follows (chat_id, fotmob, name) VALUES (?, 8633, 'Real Madrid')").bind(OWNER).run();
+  assert.equal((await _test.maybeStartRun(env, Date.parse("2026-12-02T21:30:00Z"), false)).started, false); // 90 min in: can't be over yet
+  const r = await _test.maybeStartRun(env, Date.parse("2026-12-02T22:15:00Z"), false); // 2 h 15 in, full time
+  assert.equal(r.started, true);
+  assert.match(r.pending.join(), /Juventus v Real Madrid|Real Madrid v Juventus/);
+  // 12 hours after kickoff it's left alone
+  assert.equal((await _test.maybeStartRun(env, Date.parse("2026-12-03T08:05:00Z"), false)).pending.length, 0);
 });
 
 test("the Worker's own state rows, like its saved address, don't break the hourly check or bot.py", async () => {

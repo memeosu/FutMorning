@@ -166,7 +166,7 @@ export const APP_JS = String.raw`(function () {
   var M = window.Motion || null;
   var app = document.getElementById("app");
   var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  var state = null, editing = false, editToggled = false, openRow = null, dragging = false, customOpen = false;
+  var state = null, editing = false, editToggled = false, openRow = null, dragging = false;
   var stack = []; // pages: home first, pushed pages after
 
   if (tg) {
@@ -374,11 +374,11 @@ export const APP_JS = String.raw`(function () {
 
   function summary() {
     var s = state, names = s.teams.map(function (t) { return t.name; }), who;
-    if (!names.length) return ["Pick a team and its matches will be waiting here each morning."];
+    if (!names.length) return ["Pick a team and its matches will be waiting here as soon as they’re over."];
     if (names.length === 1) who = names[0];
     else if (names.length === 2) who = names[0] + " and " + names[1];
     else who = names[0] + ", " + names[1] + " and " + (names.length - 2) + " more";
-    return ["Reports on ", el("b", { text: who }), " by ", el("b", { class: "num", text: hm(s.window.end) }), ", " + city(s.tz) + " time."];
+    return ["Every match of ", el("b", { text: who }), ", here as soon as it’s over."];
   }
 
   function homePage() {
@@ -403,7 +403,7 @@ export const APP_JS = String.raw`(function () {
         [el("span", { class: "add" }, [icon("plus")]), el("span", { class: "body t", text: "Add a team" })]));
     }
     var foot = [];
-    if (s.teams.length > 1) foot.push("The first team leads your morning digest. ");
+    if (s.teams.length > 1) foot.push("The first team leads your digest. ");
     if (s.teams.length) foot.push(editing ? "Drag the handles to reorder." : "Swipe left on a team to remove it.");
     if (full) foot.push(" That’s the most you can follow.");
     var edit = s.teams.length ? el("button", { class: "txt", text: editing ? "Done" : "Edit", on: { click: function () { tick(); closeOpen(); editing = !editing; editToggled = true; render(); } } }) : null;
@@ -430,50 +430,13 @@ export const APP_JS = String.raw`(function () {
   }
 
   function deliverySection() {
-    var s = state, kids = [], cur = s.window.start + "-" + s.window.end, preset = false;
-    s.windows.forEach(function (w) {
-      var key = w.start + "-" + w.end, on = key === cur;
-      if (on) preset = true;
-      kids.push(el("button", { class: "row", role: "radio", "aria-checked": on ? "true" : "false", on: { click: function () { customOpen = false; pickWindow(w); } } }, [
-        el("span", { class: "body t num" }, [span(w), key === "01:00-08:00" ? el("span", { class: "tag", text: "Recommended" }) : null]),
-        el("span", { style: "width:20px;flex:none;display:grid" }, [on ? icon("check", "check") : null]),
-      ]));
-    });
-    var custom = customOpen || !preset;
-    kids.push(el("button", { class: "row", role: "radio", "aria-checked": preset ? "false" : "true", "aria-expanded": custom ? "true" : "false",
-      on: { click: function () { tick(); customOpen = !custom || !preset; render(); } } }, [
-      el("span", { class: "body t", text: "Other hours" }),
-      preset ? icon(custom ? "down" : "right", "chev") : el("span", { style: "width:20px;flex:none;display:grid" }, [icon("check", "check")]),
-    ]));
-    if (custom) {
-      kids.push(pickRow("Kickoffs from", s.window.start, 0, function (v) { saveWindow(v, s.window.end); }));
-      kids.push(pickRow("Report ready by", s.window.end, 60, function (v) { saveWindow(s.window.start, v); }));
-    }
-    var lead = s.teams.length ? s.teams[0].name : "your team";
-    var foot = ["When ", el("b", { text: lead }), " kicks off between ", el("b", { class: "num", text: hm(s.window.start) }), " and ",
-      el("b", { class: "num", text: hm(s.window.end) }), " your time, the card, ratings and highlights are here by ", el("b", { class: "num", text: hm(s.window.end) }), "."];
+    var s = state;
     var zone = el("button", { class: "row", "data-key": "tz", on: { click: function () { tick(); push(zonePage()); } } }, [
       el("span", { class: "body t", text: "Time zone" }),
       el("span", { class: "v num", text: city(s.tz) + " \u00b7 " + hm(s.localTime) }),
       icon("right", "chev"),
     ]);
-    return el("div", {}, [
-      section("Morning report", null, kids, foot),
-      section("Where you are", null, [zone], ["Times above are in this zone."]),
-    ]);
-  }
-
-  function pickRow(label, value, minMinutes, onPick) {
-    var sel = el("select", { "aria-label": label }), seen = false;
-    for (var h = 0; h < 24; h++) {
-      var v = (h < 10 ? "0" : "") + h + ":00";
-      if (h * 60 < minMinutes) continue;
-      if (v === value) seen = true;
-      sel.appendChild(el("option", { value: v, selected: v === value, text: cap(hm(v)) }));
-    }
-    if (!seen) sel.insertBefore(el("option", { value: value, selected: true, text: cap(hm(value)) }), sel.firstChild);
-    sel.addEventListener("change", function () { onPick(sel.value); });
-    return el("label", { class: "row pick" }, [el("span", { class: "body t", text: label }), el("span", { class: "v num", text: cap(hm(value)) }), icon("updown", "chev"), sel]);
+    return section("Where you are", null, [zone], ["Kickoff times are shown in this zone. Every match’s card, ratings and highlights arrive as soon as it’s over."]);
   }
 
   function ownerSection() {
@@ -548,7 +511,7 @@ export const APP_JS = String.raw`(function () {
   }
 
   function zonePage() {
-    var p = screen("Time zone", ["Kickoff times and the morning window follow this zone."]);
+    var p = screen("Time zone", ["Kickoff times follow this zone."]);
     var input = el("input", { type: "search", placeholder: "Search for a city", enterkeyhint: "done", "aria-label": "Search for a city" });
     input.addEventListener("keydown", function (e) {
       if (e.key === "Enter" && input.value.trim()) { input.blur(); setZone({ q: input.value.trim() }, "Time zone updated"); }
@@ -612,8 +575,7 @@ export const APP_JS = String.raw`(function () {
   }
 
   // ------------------------------------------------------------- first run --
-  // One screen: tap your teams, tap Start. Joining, the phone's time zone and the default
-  // window all happen in that one step.
+  // One screen: tap your teams, tap Start. Joining and the phone's time zone happen in that one step.
 
   var setupMode = false, picks = [], mainAction = null;
   function needsSetup(s) { return (s.status === "none" && s.mode === "open") || (s.status === "active" && !s.teams.length); }
@@ -622,12 +584,12 @@ export const APP_JS = String.raw`(function () {
   function setupView() {
     stack = [];
     var zone = (state.status === "active" ? state.tz : deviceZone()) || state.tz;
-    var p = screen("Pick your teams", ["Tap one or more. Their match reports arrive here every morning."]);
+    var p = screen("Pick your teams", ["Tap one or more. Their match reports arrive here as soon as each match is over."]);
     var input = el("input", { type: "search", id: "q", placeholder: "Search any team", autocomplete: "off", autocapitalize: "words", enterkeyhint: "search", "aria-label": "Search for a team" });
     var list = el("div"), query = "", results = null, timer = null, seq = 0;
     p.large.appendChild(el("label", { class: "search" }, [icon("search"), input]));
     p.body.appendChild(list);
-    p.body.appendChild(el("p", { class: "note" }, ["Reports by ", el("b", { class: "num", text: hm(state.window.end) }), ", " + city(zone) + " time. You can change teams and times later."]));
+    p.body.appendChild(el("p", { class: "note" }, ["Times in " + city(zone) + " time. You can change teams and your time zone later."]));
 
     function tile(t) {
       return el("button", { class: "tile" + (picked(t.id) ? " on" : ""), "data-pick": String(t.id), "aria-pressed": picked(t.id) ? "true" : "false", on: { click: function () { toggle(t); } } },
@@ -722,7 +684,7 @@ export const APP_JS = String.raw`(function () {
     var more = el("button", { class: "txt", text: "Change times or teams", on: { click: function () { tick(); setupMode = false; stack = []; render(); } } });
     stack = [];
     app.replaceChildren(el("div", { class: "screen" }, [el("div", { class: "center" }, [m, el("h1", { text: "You’re all set" }),
-      el("p", { text: "Your first report on " + lead + " lands here by " + hm(s.window.end) + ", " + city(s.tz) + " time." }), more])]));
+      el("p", { text: "Your first report on " + lead + " lands here as soon as their next match is over." }), more])]));
     anim(m, { scale: [0.6, 1], opacity: [0, 1] }, { type: "spring", bounce: 0.3, visualDuration: 0.4 });
     if (M && !reduce) M.animate(check, { strokeDashoffset: [1, 0] }, { duration: 0.35, delay: 0.18, ease: EASE });
     mainAction = function () { tg.close(); };
@@ -892,21 +854,7 @@ export const APP_JS = String.raw`(function () {
     }
     change("order", { ids: teams.map(function (t) { return t.id; }) }, null);
   }
-  function pickWindow(w) {
-    if (w.start === state.window.start && w.end === state.window.end) { render(); return; }
-    tick();
-    state.window = { start: w.start, end: w.end };
-    render();
-    change("window", w, null);
-  }
   function toMin(t) { return Number(t.slice(0, 2)) * 60 + Number(t.slice(3)); }
-  function saveWindow(start, end) {
-    if (toMin(end) - toMin(start) < 60) { toast("Make it at least an hour, within one day"); haptic("error"); render(); return; }
-    state.window = { start: start, end: end };
-    render();
-    change("window", { start: start, end: end }, null);
-  }
-
   function finish() {
     tg.MainButton.showProgress();
     api("done", {}).then(function () { haptic("success"); tg.close(); })

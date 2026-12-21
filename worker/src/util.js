@@ -86,11 +86,6 @@ export function localMinutes(d, tz) {
   return (Number(p.hour) % 24) * 60 + Number(p.minute);
 }
 
-export function kickoffInWindow(d, u) {
-  const m = localMinutes(d, u.tz);
-  return m >= toMin(u.window_start) && m < toMin(u.window_end);
-}
-
 export function startOfDay(ms, tz) {
   const d = new Date(ms);
   return ms - localMinutes(d, tz) * 60e3 - d.getUTCSeconds() * 1e3 - d.getUTCMilliseconds();

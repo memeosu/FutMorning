@@ -1,28 +1,30 @@
-"""Morning windows: which kickoffs a person gets, and when they're delivered."""
+"""When a match is sent: as soon as it's over, whatever time it kicked off.
+
+There used to be a morning window (only kickoffs between, say, 01:00 and 08:00 were sent).
+Every match of a followed team is sent now; window() and in_window() stay because the
+private video sources module is handed these names (see bot.py)."""
 from datetime import datetime, time, timedelta
 
 from .config import DELIVER_FOR, FINISH_AFTER
 
 
 def window(u, day):
-    z = u["zone"]
-    return (datetime.combine(day, time.fromisoformat(u["window_start"]), z),
-            datetime.combine(day, time.fromisoformat(u["window_end"]), z))
+    """The whole of that day in the user's time zone (for --date test runs)."""
+    start = datetime.combine(day, time(0, 0), u["zone"])
+    return start, datetime.combine(day + timedelta(days=1), time(0, 0), u["zone"])
 
 
 def in_window(u, kickoff):
-    start, end = window(u, kickoff.astimezone(u["zone"]).date())
-    return start <= kickoff < end
+    """Every kickoff counts."""
+    return True
 
 
 def due(u, kickoff, now):
-    """Is now u's delivery time for a match that kicked off at `kickoff`?"""
-    _, end = window(u, kickoff.astimezone(u["zone"]).date())
-    return kickoff + FINISH_AFTER <= now < end + DELIVER_FOR
+    """Is now the time to send a match that kicked off at `kickoff`? From when it can be
+    over until DELIVER_FOR after kickoff (a video can come hours later)."""
+    return kickoff + FINISH_AFTER <= now < kickoff + DELIVER_FOR
 
 
 def delivering(u, now):
-    """Is u in a delivery period today or (for late windows) yesterday?"""
-    today = now.astimezone(u["zone"]).date()
-    return any(start + FINISH_AFTER <= now < end + DELIVER_FOR
-               for start, end in (window(u, today), window(u, today - timedelta(days=1))))
+    """Anyone who follows a team may have something to send at any hour."""
+    return bool(u.get("ids"))

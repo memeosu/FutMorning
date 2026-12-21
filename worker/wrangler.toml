@@ -2,8 +2,8 @@ name = "football-report-bot"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
 
-# :05 starts the GitHub run when someone's morning delivery is due;
-# :55 clears each user's old messages an hour before their window ends
+# :05 starts the GitHub run when a followed team's match is over;
+# :55 clears each user's old messages at 06:55 their time
 [triggers]
 crons = ["5 * * * *", "55 * * * *"]
 

@@ -1,17 +1,18 @@
-// Starting GitHub Actions runs: the morning reports, /report, and redrawing pictures.
+// Starting GitHub Actions runs: the match reports, /report, and redrawing pictures.
 
 import { isOwner, limits } from "./db.js";
 import { delivered } from "./deliveries.js";
 import { UA, fixtures, primaryTeam } from "./primary.js";
 import { expectedPictures, storedImages, tablesMatch } from "./pictures.js";
 import { tally } from "./usage.js";
-import { DAY, startOfDay, toMin } from "./util.js";
+import { DAY } from "./util.js";
 
-// Hourly at :05. A run is started only if some user is in their delivery
-// period (from 1h45 after their window opens, until 5 hours after it closes) and
-// one of their teams has a finished match in that window that they haven't fully had yet
+// Hourly at :05. A run is started only if some user follows a team whose match is over
+// (from 1h45 after kickoff, until 12 hours after it) and they haven't fully had it yet
 // (report, plus the video or YouTube link). Most hours nothing is started.
 export const FINISH_AFTER = 105 * 60e3; // a match can't be over sooner after kickoff
+
+export const DELIVER_FOR = 12 * 3600e3; // as in bot.py: how long after kickoff a match is still sent
 
 export const VIDEO_WAIT = 8 * 3600e3; // as in bot.py: how long after kickoff a video may still be on its way
 
@@ -29,24 +30,19 @@ export async function maybeStartRun(env, now = Date.now(), dispatch = true) {
   const pending = [];
   for (const u of users) {
     const teams = follows.filter((f) => f.chat_id === u.chat_id).map((f) => f.fotmob);
-    for (const back of [0, 1]) { // today and, for late windows, yesterday
-      const day = startOfDay(now, u.tz) - back * DAY;
-      const start = day + toMin(u.window_start) * 60e3, end = day + toMin(u.window_end) * 60e3;
-      if (!(start + FINISH_AFTER <= now && now < end + 5 * 3600e3)) continue;
-      for (const id of teams) {
-        const d = await teamPage(id);
-        if (!d) { pending.push(`${u.chat_id}: the primary source unreachable for ${id}`); continue; }
-        for (const f of fixtures(d)) {
-          const ko = Date.parse(f.status?.utcTime);
-          if (f.status?.cancelled || !(start <= ko && ko < end)) continue;
-          if (!f.status?.finished && now - ko < 4 * 3600e3) continue; // still playing: nothing to send yet
-          const key = matchKey(ko, f.id), st = state[key] || {};
-          const old = st.chats?.[u.chat_id] || {}, ledger = sent[key]?.[u.chat_id] || {};
-          const got = { report: old.report || ledger.report, link: old.link || ledger.link, videos: [...(old.videos || []), ...(ledger.videos || [])] };
-          // a video may still come after the report and link: keep checking until it's sent
-          const waitVideo = st.expect_video && now - ko < VIDEO_WAIT;
-          if (!(got.report && ((got.videos || []).length || (got.link && !waitVideo)))) pending.push(`${u.chat_id}: ${f.home.name} v ${f.away.name}`);
-        }
+    for (const id of teams) {
+      const d = await teamPage(id);
+      if (!d) { pending.push(`${u.chat_id}: the primary source unreachable for ${id}`); continue; }
+      for (const f of fixtures(d)) {
+        const ko = Date.parse(f.status?.utcTime);
+        if (f.status?.cancelled || !(ko + FINISH_AFTER <= now && now < ko + DELIVER_FOR)) continue;
+        if (!f.status?.finished && now - ko < 4 * 3600e3) continue; // still playing: nothing to send yet
+        const key = matchKey(ko, f.id), st = state[key] || {};
+        const old = st.chats?.[u.chat_id] || {}, ledger = sent[key]?.[u.chat_id] || {};
+        const got = { report: old.report || ledger.report, link: old.link || ledger.link, videos: [...(old.videos || []), ...(ledger.videos || [])] };
+        // a video may still come after the report and link: keep checking until it's sent
+        const waitVideo = st.expect_video && now - ko < VIDEO_WAIT;
+        if (!(got.report && ((got.videos || []).length || (got.link && !waitVideo)))) pending.push(`${u.chat_id}: ${f.home.name} v ${f.away.name}`);
       }
     }
   }

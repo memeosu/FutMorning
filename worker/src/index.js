@@ -2,11 +2,11 @@
 //
 // Friends send /start; the owner (TELEGRAM_CHAT_ID) gets Approve / Decline
 // buttons, and at most MAX_USERS people can be in. Each user has their own
-// teams, time zone and morning window, kept in a D1 database.
+// teams and time zone, kept in a D1 database.
 //
 // Telegram pushes each message to /telegram (a webhook), so replies are instant.
 // The heavy work (images, video) runs on GitHub Actions. The Worker starts it
-// only when someone's morning delivery is due and something is still to send;
+// only when a followed team's match is over and something is still to send;
 // the run reads users from /api/users, claims each send in /api/deliveries (so nothing
 // goes out twice), keeps uploaded file ids in /api/state, and reports message ids to
 // /api/messages so they can be cleared. Whatever is already uploaded it hands back on
