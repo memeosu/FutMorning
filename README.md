@@ -15,8 +15,9 @@ Each person follows their own teams, and every morning gets the matches that **k
 0. **Overnight digest**, when two or more of your matches finished: one picture of every result, grouped by league in your team order, with WIN/DRAW/LOSS, kickoff time and player of the match. The full cards below follow the same order.
 1. **Match card image**: league-coloured stripe, logos in a glow of each club's colour, score, scorers/red cards/VAR, team stats with comparison bars in the clubs' colours (xG, big chances, shots, passes...), player of the match, next match
 2. **Lineups image**: both teams on a pitch in formation with photos, colour-coded player ratings, goal/assist/card/sub icons, and the substitutes
-3. **Highlights video** played right in Telegram, where one is available, shrunk under Telegram's 50 MB limit when needed
-4. **YouTube highlights link** when there's no video for that match. It works for any team you follow: the link comes from the club's own channel, or the league's (Premier League, Serie A...)
+3. **Tactical breakdown**, when the [match analyst](#match-analyst) is set up: why the match went the way it did, from your side ("why Madrid lost the midfield"), each point backed by a number
+4. **Highlights video** played right in Telegram, where one is available, shrunk under Telegram's 50 MB limit when needed
+5. **YouTube highlights link** when there's no video for that match. It works for any team you follow: the link comes from the club's own channel, or the league's (Premier League, Serie A...)
 
 Commands like `/next`, `/last` and `/table` answer at any time; `/next` and `/table` answer with pictures (below), and `/settings` changes your teams and window with buttons. Everything is free and runs in the cloud, so your PC can be off. Each person's chat is cleared each morning before the new reports.
 
@@ -26,6 +27,7 @@ Commands like `/next`, `/last` and `/table` answer at any time; `/next` and `/ta
 |---|---|---|
 | `worker/` | Cloudflare Workers (free) | Answers Telegram commands, keeps users, teams and what was sent in a D1 database, clears old messages, starts the GitHub run when someone's morning is due, and sends what's already uploaded from a queue |
 | `bot.py`, `futmorning/` | GitHub Actions (free) | Draws the cards and the `/next` and `/table` pictures, fetches and shrinks the video, and uploads each one to Telegram once |
+| `analyst/` | Kubernetes, or any container host | The [match analyst](#match-analyst): writes the tactical breakdown. Optional |
 | `settings.json` | This repo | Shared settings (below) |
 
 The Worker checks every hour. It starts the workflow only when someone is in their delivery time (as soon as a match in their window has finished, until 5 hours after the window ends) and one of their matches still lacks the report or the video/link. Days without a match use no GitHub minutes at all. Each match is built once; each card and video is uploaded to Telegram once and sent to every other follower by its Telegram file id, so more friends cost almost nothing.
@@ -38,6 +40,24 @@ Nothing is sent twice. Every send is a row in the `deliveries` table, one per ma
 | YouTube | Highlights link | The official channels of the two clubs and the league, read through their free RSS feeds. See [Highlights links](#highlights-links) |
 
 If a data source fails, a ⚠️ message with the error is sent to you.
+
+## Match analyst
+
+The card shows what happened; the breakdown says why. `analyst/` is a small service with a [LangGraph](https://langchain-ai.github.io/langgraph/) agent inside: the bot sends it a finished match's stats and events over REST, and it sends back a headline, three to five points and a verdict, which the bot sends after the match card.
+
+The agent starts from the plain facts (score, goals, red cards, the headline numbers, whose side the reader is on), then digs with its tools until it has a story the numbers back up:
+
+| Tool | Gives |
+|---|---|
+| `stats_lookup` | Any team stat for the whole match or either half, so it can see what changed after the break |
+| `xg_timeline` | xG and shots spell by spell, with the goals and red cards marked, and the best chances |
+| `head_to_head` | The two teams' earlier meetings |
+| `match_events` | Goals, missed penalties, red cards, VAR and substitutions |
+| `player_ratings` | Ratings for each side, the formations and the player of the match |
+
+It hands in with a `submit_analysis` tool, so the answer always has the same shape. After six rounds of tool calls it's told to hand in; a model that still doesn't is stopped there.
+
+Each match is analysed once per side that someone follows, and the answer is kept in the match's state, so later runs don't pay for it again. When the analyst is down or slow, everything else goes out as usual. The model is DeepSeek's by default (`ANALYST_MODEL`, any LangChain `provider:model`). Running it, with the bot as a Kubernetes CronJob beside it: [docs/kubernetes.md](docs/kubernetes.md). Without `ANALYST_URL` set, the bot works as before.
 
 ## Pictures for /next and /table
 
@@ -176,9 +196,12 @@ futmorning/         the bot, one module per job: primary, backup, highlights, de
 worker/src/         the Worker: index.js routes requests; commands, onboarding, settings, runs, pictures, db...
                     miniapp.js is the Settings app's API, miniapp-page.js its page; vendor/motion.js the bundled Motion
 worker/scripts/     vendor-motion.mjs rebuilds vendor/motion.js
+analyst/            the match analyst: match_analyst/ (schema, tools, graph, app), its tests and Dockerfile
+deploy/k8s/         the bot CronJob and the analyst Deployment (kubectl apply -k deploy/k8s)
 tests/              bot tests (pytest), and the fixtures both test suites share
 worker/test/        Worker tests (node --test), with D1 on Node's built-in SQLite
 docs/staging.md     a second bot to try changes on first
+docs/kubernetes.md  running the bot and the analyst in a cluster
 ```
 
 Run the tests before pushing; CI runs the same on every pull request (`.github/workflows/ci.yml`):
@@ -186,16 +209,18 @@ Run the tests before pushing; CI runs the same on every pull request (`.github/w
 ```
 pip install -r requirements-dev.txt
 ruff check . && pytest
+cd analyst && pip install -r requirements-dev.txt && pytest
 cd worker && npm ci && npm run lint && npm test
 ```
 
-Nothing in the tests touches the network, Telegram or your database: the primary and backup sources and YouTube data come from small hand-written fixtures in `tests/`.
+Nothing in the tests touches the network, Telegram or your database: the primary and backup sources and YouTube data come from small hand-written fixtures in `tests/`, and the analyst's tests use a scripted model.
 
 Some rules the tests hold the code to:
 
 - **The bot and the Worker compute the same picture fingerprints** (`next_sig`/`table_sig` in `futmorning/pictures.py`, `nextSig`/`tableSig` in `worker/src/pictures.js`). Both are checked against `tests/fixtures/primary_team_8633.sigs.json`. Change one, change the other, then the golden file.
 - **Nothing is sent twice.** Each match is built once; each chat's progress is saved as soon as something is sent.
 - **`bot.py` keeps every name it has**, because the private video sources module is handed it in `sources.setup()`.
+- **The bot and the analyst agree on the request.** `tests/fixtures/analysis_request.json` is what the bot sends for the fixture match; the analyst's tests read it. Change the payload, then that file.
 - **Database changes are numbered migrations** in `worker/src/db.js`, run once each. Add the next number; never edit one that's been deployed.
 
 Try changes on the [staging bot](docs/staging.md) before merging them: `npm run deploy:staging` in `worker/` deploys the Worker, and the staging runs use the branch set in its `GITHUB_REF`.

@@ -1,0 +1,19 @@
+# kubectl apply -k deploy/k8s   (create the secrets first: docs/kubernetes.md)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: futmorning
+resources:
+  - namespace.yaml
+  - analyst.yaml
+  - bot.yaml
+configMapGenerator:
+  - name: bot
+    literals:
+      - BOT_API_URL=https://football-report-bot.example.workers.dev   # your Worker's address
+generatorOptions:
+  disableNameSuffixHash: true
+images:
+  - name: ghcr.io/memeosu/futmorning-bot
+    newTag: latest
+  - name: ghcr.io/memeosu/futmorning-analyst
+    newTag: latest

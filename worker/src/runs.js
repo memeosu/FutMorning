@@ -51,6 +51,12 @@ export async function maybeStartRun(env, now = Date.now(), dispatch = true) {
     }
   }
   if (!pending.length) return { started: false, pending, refreshed: await maybeRefreshImages(env, users, follows, now, dispatch) };
+  // RUNNER = "kubernetes": a CronJob in the cluster runs the bot hourly and works out what's
+  // due itself, so the Worker doesn't start a GitHub run as well (/report still does)
+  if (env.RUNNER === "kubernetes") {
+    console.log("due, for the cluster's hourly run:", pending.join("; "));
+    return { started: false, pending, external: true };
+  }
   console.log("starting run for", pending.join("; "));
   if (dispatch) {
     await dispatchRun(env);

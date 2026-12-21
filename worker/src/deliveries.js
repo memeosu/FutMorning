@@ -15,7 +15,7 @@ import { alertOwner } from "./alerts.js";
 import { rememberMany } from "./telegram.js";
 import { tally } from "./usage.js";
 
-export const KINDS = ["report", "link", "video"];
+export const KINDS = ["report", "analysis", "link", "video"];
 const DONE = ["sent", "sending", "queued", "dismissed"]; // dismissed: the owner gave up on it
 
 // "20261129T2000-4002" -> the kickoff in ms (bot.py's match key)

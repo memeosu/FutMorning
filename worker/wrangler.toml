@@ -15,6 +15,7 @@ MAX_REPORTS = "5"    # /report requests per person per day (no limit for you)
 SIGNUP = "open"      # open: /start lets people in; approval: you approve each; closed. The admin page can change it
 MAX_SIGNUPS_DAY = "3"  # open sign-ups a day; more wait for your approval
 MAX_PER_MINUTE = "20"  # messages and button presses per person per minute (none for you)
+RUNNER = "github"    # who runs the hourly report: github (the Worker starts it), or kubernetes (the CronJob in deploy/k8s)
 
 # Logs: every console.log and error, kept 3 days on the free plan (200,000 a day).
 # Cloudflare dashboard -> Workers -> football-report-bot -> Logs, or: npx wrangler tail

@@ -1,0 +1,41 @@
+name: Images
+
+# Pushes to main that touch the bot or the analyst: build both images and publish them to
+# GitHub's container registry, tagged with the commit and "latest", for deploy/k8s to pull.
+on:
+  push:
+    branches: [main]
+    paths: ["bot.py", "futmorning/**", "fonts/**", "settings.json", "requirements.txt", "Dockerfile", "analyst/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: images
+  cancel-in-progress: false
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        include:
+          - {name: futmorning-bot, context: .}
+          - {name: futmorning-analyst, context: analyst}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}:latest

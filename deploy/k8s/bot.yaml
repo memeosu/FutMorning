@@ -1,0 +1,60 @@
+# The overnight fetch: bot.py every hour at :05. Each run works out who's in their morning
+# delivery time and what they still need; most hours that's nobody and it exits in seconds.
+# Set the Worker's RUNNER var to "kubernetes" so it stops starting GitHub runs for the same work.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: bot
+  labels: {app.kubernetes.io/name: bot, app.kubernetes.io/part-of: futmorning}
+spec:
+  schedule: "5 * * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid          # a slow run (a video to shrink) is never overlapped
+  startingDeadlineSeconds: 900
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 0                # a failed run already told the owner; the next hour retries
+      activeDeadlineSeconds: 1500
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: {app.kubernetes.io/name: bot, app.kubernetes.io/part-of: futmorning}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: bot
+              image: ghcr.io/memeosu/futmorning-bot:latest
+              env:
+                - {name: ANALYST_URL, value: "http://analyst"}
+                - {name: PREVIEW_DIR, value: /tmp/preview}
+                - {name: PYTHONPATH, value: /opt/video-sources}   # sources.py, when the secret is there
+                - name: ANALYST_API_KEY
+                  valueFrom:
+                    secretKeyRef: {name: analyst, key: ANALYST_API_KEY}
+              envFrom:
+                - configMapRef: {name: bot}  # BOT_API_URL
+                - secretRef: {name: bot}     # TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, BOT_API_KEY, YOUTUBE_API_KEY
+              resources:
+                requests: {cpu: 250m, memory: 384Mi}
+                limits: {memory: 1Gi}        # ffmpeg, when a video needs shrinking
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+                - {name: video-sources, mountPath: /opt/video-sources, readOnly: true}
+          volumes:
+            - name: tmp
+              emptyDir: {sizeLimit: 2Gi}     # videos are downloaded and shrunk here
+            - name: video-sources            # optional (key sources.py): without it the bot sends YouTube links
+              secret:
+                secretName: video-sources
+                optional: true

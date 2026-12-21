@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from html import escape
 from pathlib import Path
 
-from . import videosrc
+from . import analysis, videosrc
 from .backup import BACKUP_API, from_backup
 from .config import HIGHLIGHT_WAIT
 from .highlights import find_youtube
@@ -108,6 +108,11 @@ def steps_for(u, c, b, cfg, cache, ledger, force):
         lk = b["fallback_link"]()
         return link_step(lk) if lk else None
 
+    if b.get("analysis") and m.get("raw"):  # the tactical breakdown, read from the user's side
+        text = b["analysis"].get(str(analysis.focus_of(m, u)))
+        if text and (force or not ledger.has(key, chat, "analysis")):
+            steps.append(Step(key, "analysis", "", "tactical breakdown", lambda: text_calls(chat, text),
+                              lambda dry: tg_send(text, chat, dry)))
     if link and (force or not ledger.has(key, chat, "link")):
         steps.append(link_step(link))
     sent = set() if force else ledger.videos(key, chat)
@@ -177,6 +182,11 @@ def build_match(c, recipients, cfg, state, ledger, force):
     if not videos and not link:
         print(f"{label}: no video or highlights link yet")
 
+    breakdowns = {}
+    if analysis.enabled() and m.get("raw"):
+        wanted = {analysis.focus_of(m, u) for u in recipients if force or not ledger.has(c["key"], u["chat_id"], "analysis")}
+        breakdowns = analysis.analyses_for(m, c, st, sorted(wanted, key=str))
+
     looked = []
 
     def fallback_link():  # for a video that turns out not to be sendable (e.g. region-restricted)
@@ -188,7 +198,8 @@ def build_match(c, recipients, cfg, state, ledger, force):
                 looked.append(None)
         return looked[0]
 
-    return {"m": m, "st": st, "videos": videos, "link": link, "label": label, "fallback_link": fallback_link}
+    return {"m": m, "st": st, "videos": videos, "link": link, "label": label, "fallback_link": fallback_link,
+            "analysis": breakdowns}
 
 
 def deliver(built, users, cfg, ledger, persist, force, dry):

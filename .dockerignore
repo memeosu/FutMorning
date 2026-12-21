@@ -1,0 +1,13 @@
+.git
+.github
+worker
+analyst
+deploy
+docs
+tests
+branding
+preview
+sources.py
+**/__pycache__
+*.pyc
+.coverage

@@ -1,0 +1,73 @@
+# The match analyst: a LangGraph agent behind FastAPI, reached only by the bot.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: analyst
+  labels: {app.kubernetes.io/name: analyst, app.kubernetes.io/part-of: futmorning}
+spec:
+  replicas: 1                # a few analyses a day; the bot keeps each answer, so one pod is plenty
+  selector:
+    matchLabels: {app.kubernetes.io/name: analyst}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: analyst, app.kubernetes.io/part-of: futmorning}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: analyst
+          image: ghcr.io/memeosu/futmorning-analyst:latest
+          ports:
+            - {name: http, containerPort: 8000}
+          env:
+            - {name: ANALYST_MODEL, value: "deepseek:deepseek-v4-pro"}   # LangChain "provider:model"
+            - {name: ANALYSIS_TIMEOUT, value: "240"}
+          envFrom:
+            - secretRef: {name: analyst}       # DEEPSEEK_API_KEY, ANALYST_API_KEY
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 50m, memory: 192Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: analyst
+  labels: {app.kubernetes.io/name: analyst, app.kubernetes.io/part-of: futmorning}
+spec:
+  selector: {app.kubernetes.io/name: analyst}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+# Only the bot's pods may call the analyst.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: analyst-from-bot
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: analyst}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: bot}
+      ports:
+        - {port: 8000}

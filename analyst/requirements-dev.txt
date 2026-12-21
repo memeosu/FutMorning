@@ -1,0 +1,6 @@
+# tests: pip install -r analyst/requirements-dev.txt
+-r requirements.txt
+pytest==9.1.1
+coverage==7.18.0
+httpx==0.29.0
+pytest-asyncio==1.5.0

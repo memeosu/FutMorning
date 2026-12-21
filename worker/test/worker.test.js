@@ -127,6 +127,16 @@ test("a run starts only when a finished match in someone's window still needs se
   assert.deepEqual(r.pending, []);
 });
 
+test("with the bot running in Kubernetes, the hourly check starts no GitHub run", async () => {
+  env.RUNNER = "kubernetes";
+  await env.DB.prepare("INSERT INTO follows (chat_id, fotmob, name) VALUES (?, 8633, 'Real Madrid')").bind(OWNER).run();
+  const r = await _test.maybeStartRun(env, Date.parse("2026-12-03T00:30:00Z"), true);
+  assert.equal(r.started, false);
+  assert.equal(r.external, true);
+  assert.equal(r.pending.length, 1); // still worked out, for the log
+  assert.deepEqual(net.dispatches(), []);
+});
+
 test("the Worker's own state rows, like its saved address, don't break the hourly check or bot.py", async () => {
   // a bare address, as saved before the address was stored as JSON
   await env.DB.prepare("INSERT INTO state (key, value, t) VALUES ('_origin', 'https://football-report-bot.example', ?)")

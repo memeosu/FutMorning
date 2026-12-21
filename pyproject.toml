@@ -2,13 +2,14 @@
 line-length = 140
 target-version = "py312"
 extend-exclude = ["sources.py"]
+src = [".", "analyst"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "I"]
 ignore = ["E731", "B023", "B008", "B905", "B007"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["futmorning", "bot", "factories"]
+known-first-party = ["futmorning", "bot", "factories", "match_analyst"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
