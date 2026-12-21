@@ -162,6 +162,18 @@ test("a match is sent as soon as it's over, whatever time it kicked off where yo
   assert.equal((await _test.maybeStartRun(env, Date.parse("2026-12-03T08:05:00Z"), false)).pending.length, 0);
 });
 
+test("with a time window, only kickoffs inside it start a run, until 5 hours after it closes", async () => {
+  await env.DB.prepare("INSERT INTO follows (chat_id, fotmob, name) VALUES (?, 8633, 'Real Madrid')").bind(OWNER).run();
+  // Juventus v Real Madrid: 2 Dec 20:00 UTC, 04:00 Singapore
+  await env.DB.prepare("UPDATE users SET window_on = 1 WHERE chat_id = ?").bind(OWNER).run(); // 01:00-08:00
+  assert.equal((await _test.maybeStartRun(env, Date.parse("2026-12-02T22:15:00Z"), false)).started, true);
+  assert.equal((await _test.maybeStartRun(env, Date.parse("2026-12-03T04:59:00Z"), false)).started, true); // 12:59
+  assert.equal((await _test.maybeStartRun(env, Date.parse("2026-12-03T05:00:00Z"), false)).pending.length, 0); // 13:00: too late
+  // 20:00 London is outside a 00:00-08:00 window there
+  await env.DB.prepare("UPDATE users SET tz = 'Europe/London', window_start = '00:00' WHERE chat_id = ?").bind(OWNER).run();
+  assert.equal((await _test.maybeStartRun(env, Date.parse("2026-12-03T01:00:00Z"), false)).pending.length, 0);
+});
+
 test("the Worker's own state rows, like its saved address, don't break the hourly check or bot.py", async () => {
   // a bare address, as saved before the address was stored as JSON
   await env.DB.prepare("INSERT INTO state (key, value, t) VALUES ('_origin', 'https://football-report-bot.example', ?)")

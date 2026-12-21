@@ -749,7 +749,7 @@ def digest_image(title, subtitle, groups):
 # ------------------------------------------------------- /next and /table ----
 def week_image(title, subtitle, days, window_note):
     """Coming fixtures by day. days: [{"label", "rows": [{"time", "home": {"name", "id"},
-    "away": {...}, "league", "league_id"}]}]"""
+    "away": {...}, "league", "league_id", "morning" (True/False: inside their time window, None: no window)}]}]"""
     urls = [TEAM_IMG.format(r[s]["id"]) for d in days for r in d["rows"] for s in ("home", "away") if r[s].get("id")]
     urls += [LEAGUE_IMG.format(r["league_id"]) for d in days for r in d["rows"] if r.get("league_id")]
     imgs = fetch_many(urls)
@@ -780,10 +780,21 @@ def week_image(title, subtitle, days, window_note):
                 nm, nfs = c.fit(t["name"], 31, "Bold", 240, 24)
                 c.text(nx, ry + 56, nm, nfs, "Bold", TEXT, anchor)
             c.text(cx, ry + 56, r["time"], 36, "ExtraBold", TEXT, "mm")
-            # bottom line: the competition
+            # bottom line: the competition, and with a time window whether it's inside it
             col = league_color(r.get("league_id"))
             label, lfs = c.fit(r.get("league") or "", 21, "SemiBold", 330)
-            if label:
+            if r.get("morning") is not None:
+                note = "In your window" if r["morning"] else "Not in your window"
+                lw = c.textlen(label, lfs, "SemiBold") + 30
+                nw = c.textlen(note, 21, "SemiBold") + 30
+                x = cx - (lw + 12 + nw) / 2
+                c.rect(x, ry + 100, x + lw, ry + 132, mix(PANEL, col, 0.28), r=16)
+                c.text(x + lw / 2, ry + 116, label, lfs, "SemiBold", lighten(col, 0.35), "mm")
+                x += lw + 12
+                ncol = (60, 190, 120) if r["morning"] else FAINT
+                c.rect(x, ry + 100, x + nw, ry + 132, mix(PANEL, ncol, 0.22), r=16)
+                c.text(x + nw / 2, ry + 116, note, 21, "SemiBold", lighten(ncol, 0.25) if r["morning"] else MUTED, "mm")
+            elif label:
                 lw = c.textlen(label, lfs, "SemiBold") + 30
                 c.rect(cx - lw / 2, ry + 100, cx + lw / 2, ry + 132, mix(PANEL, col, 0.28), r=16)
                 c.text(cx, ry + 116, label, lfs, "SemiBold", lighten(col, 0.35), "mm")

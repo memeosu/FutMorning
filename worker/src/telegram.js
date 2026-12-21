@@ -7,12 +7,13 @@ export const COMMANDS = [
   ["next", "Next match"],
   ["last", "Last result"],
   ["table", "League table"],
-  ["settings", "Teams and their order, with buttons"],
+  ["settings", "Teams, order and time window, with buttons"],
   ["clear", "Clear this chat"],
   ["teams", "Your teams and settings"],
   ["follow", "Follow a team: /follow Liverpool"],
   ["unfollow", "Stop following a team"],
   ["timezone", "Your time zone: /timezone London"],
+  ["window", "Optional time window: /window 01:00-08:00"],
   ["report", "Full card + highlights of the last match"],
   ["help", "What the bot can do"],
 ];
@@ -73,9 +74,8 @@ export async function setup(origin, env) {
   return { webhook, tables: SCHEMA.length };
 }
 
-// Every message (commands, replies, reports) from before today is deleted each morning at
-// 06:55 their time (an hour before window_end, which is 08:00 for everyone now that
-// there's no window to set; people who set one earlier keep their clean-up time).
+// Every message (commands, replies, reports) from before today is deleted each morning,
+// an hour before the user's window_end (06:55 for the default 08:00), window on or off.
 export async function remember(env, chat, id) {
   await rememberMany(env, [{ chat_id: chat, message_id: id, t: Date.now() }]);
 }
@@ -115,7 +115,7 @@ async function loadOrigin(env) {
 }
 
 // Telegram's command menu, updated once after a deploy that changes it.
-export const COMMANDS_VERSION = "5"; // 4: the Settings menu button opens the Mini App; 5: no /window
+export const COMMANDS_VERSION = "6"; // 4: the Settings menu button opens the Mini App; 6: /window is optional
 
 export async function updateCommands(env) {
   const row = await env.DB.prepare("SELECT value FROM state WHERE key = '_commands'").first();

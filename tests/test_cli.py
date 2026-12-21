@@ -107,7 +107,21 @@ def test_a_match_over_twelve_hours_ago_is_left_alone(env):
     r = Run(env, [user("1")], [match()], now=KO + timedelta(hours=12))
     cli.main()
     assert r.built == []
-    assert r.finds[0][1] == KO  # only kickoffs from the last 12 hours are looked up
+
+
+def test_with_a_time_window_only_kickoffs_inside_it_are_sent(env):
+    early = match(at("2026-11-29T16:30:00+00:00"), 4001)  # 00:30 Singapore, the window opens at 01:00
+    windowed = user("1", window_on=True)                  # 01:00-08:00
+    london = user("2", tz="Europe/London", start="00:00", end="08:00", window_on=True)  # 20:00 London: outside
+    r = Run(env, [windowed, london, user("3")], [early, match()])
+    cli.main()
+    assert r.built == [(early["key"], ["3"], False, False), (match()["key"], ["1", "3"], False, False)]
+
+
+def test_with_a_time_window_nothing_is_looked_up_outside_its_delivery_time(env):
+    r = Run(env, [user("1", window_on=True)], [match()], now=at("2026-11-29T14:00:00+00:00"))  # 22:00 Singapore
+    cli.main()
+    assert r.finds == [] and r.built == [] and r.delivered == []
 
 
 def test_people_without_a_team_are_left_out(env):

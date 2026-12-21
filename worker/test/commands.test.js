@@ -74,13 +74,23 @@ test("/last without a followed team says how to follow one", async () => {
 
 // --- /next ------------------------------------------------------------------------------------------
 
-test("/next names the next match, whatever time it kicks off", async () => {
+test("/next names the next match and says it comes as soon as it's over", async () => {
   await follow(8633, "Real Madrid");
   const [answer] = await say("/next");
   // Girona v Real Madrid (7 Dec) is over; Real Madrid v Olympiacos is 9 Dec 20:00 UTC, 04:00 in Singapore
   assert.match(answer.text, /📅 <b>Real Madrid<\/b> v Olympiacos \(H\)/);
   assert.match(answer.text, /in 1d 20h · Champions League/);
-  assert.doesNotMatch(answer.text, /🌅|by 08:00/);
+  assert.match(answer.text, /📬 Card and highlights as soon as it's over/);
+});
+
+test("/next with a time window promises the report by its end, or says it's outside", async () => {
+  await env.DB.prepare("UPDATE users SET window_on = 1 WHERE chat_id = ?").bind(OWNER).run();
+  await follow(8633, "Real Madrid");
+  assert.match((await say("/next"))[0].text, /🌅 Report and highlights by 08:00/);
+  await env.DB.prepare("UPDATE users SET tz = 'Europe/London' WHERE chat_id = ?").bind(OWNER).run(); // 20:00 in London
+  const [answer] = await say("/next");
+  assert.match(answer.text, /💤 Outside your time window: not sent/);
+  assert.doesNotMatch(answer.text, /🌅/);
 });
 
 test("/next without a picture answers in text and asks for one to be drawn", async () => {
@@ -205,12 +215,44 @@ test("/timezone with an unknown place keeps the old zone", async () => {
   assert.equal((await userRow()).tz, "Asia/Singapore");
 });
 
-test("/window says there's no window any more and changes nothing", async () => {
-  for (const typed of ["/window 2-9", "/window 02:00-09:00", "/window"]) {
-    const [answer] = await say(typed);
-    assert.match(answer.text, /no time window any more: you get every match/, typed);
+test("/window alone says every match is sent, and how to set a window", async () => {
+  const [answer] = await say("/window");
+  assert.match(answer.text, /You get every match of your teams/);
+  assert.match(answer.text, /\/window 01:00-08:00/);
+});
+
+test("/window accepts the ways people write a time range, and turns the window on", async () => {
+  for (const [typed, start, end] of [["2-9", null, null], ["2:00-9:00", "02:00", "09:00"], ["0530 to 1100", "05:30", "11:00"], ["06.00–07.00", "06:00", "07:00"]]) {
+    await env.DB.prepare("UPDATE users SET window_start = '01:00', window_end = '08:00', window_on = 0 WHERE chat_id = ?").bind(OWNER).run();
+    await say(`/window ${typed}`);
+    const u = await userRow();
+    assert.deepEqual([u.window_start, u.window_end, u.window_on], start ? [start, end, 1] : ["01:00", "08:00", 0], typed);
+  }
+});
+
+test("/window refuses a range that's backwards, under an hour or not a time", async () => {
+  for (const typed of ["08:00-07:00", "07:30-08:00", "24:00-25:00", "07:60-09:00"]) {
+    const [answer] = await say(`/window ${typed}`);
+    assert.match(answer.text, /at least an hour within one day/, typed);
   }
   const u = await userRow();
-  assert.deepEqual([u.window_start, u.window_end], ["01:00", "08:00"]);
+  assert.deepEqual([u.window_start, u.window_end, u.window_on], ["01:00", "08:00", 0]);
+});
+
+test("/window with one on shows it, and /window off goes back to every match", async () => {
+  await say("/window 02:00-09:00");
+  assert.match((await say("/window"))[0].text, /Your time window: kickoffs <b>02:00–09:00<\/b>/);
+  assert.match((await say("/teams"))[0].text, /Time window<\/b>: kickoffs 02:00–09:00/);
+  const [off] = await say("/window off");
+  assert.match(off.text, /Time window off: you get every match/);
+  const u = await userRow();
+  assert.deepEqual([u.window_start, u.window_end, u.window_on], ["02:00", "09:00", 0]); // the hours are kept for next time
+  assert.match((await say("/teams"))[0].text, /Every match: the card and highlights/);
+});
+
+test("/timezone mentions the window only when there is one", async () => {
+  assert.match((await say("/timezone London"))[0].text, /Kickoff times are shown in it/);
+  await say("/window 01:00-08:00");
+  assert.match((await say("/timezone Tokyo"))[0].text, /Reports for kickoffs 01:00–08:00 your time arrive by 08:00/);
 });
 

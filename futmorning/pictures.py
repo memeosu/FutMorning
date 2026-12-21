@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .primary import primary_team
+from .schedule import has_window, in_window
 from .store import api
 from .util import parse_time, short_team, val
 
@@ -56,7 +57,8 @@ def week_days(u, cache, cfg, now):
                          else ko.astimezone(tz).strftime("%H:%M"),
                          "home": {"name": short_team(fx["home"]["name"], cfg), "id": fx["home"].get("id")},
                          "away": {"name": short_team(fx["away"]["name"], cfg), "id": fx["away"].get("id")},
-                         "league": tour.get("name", ""), "league_id": tour.get("leagueId")})
+                         "league": tour.get("name", ""), "league_id": tour.get("leagueId"),
+                         "morning": in_window(u, ko) if has_window(u) else None})
     rows.sort(key=lambda r: r["kickoff"])
     days, today = {}, now.astimezone(tz).date()
     for r in rows[:14]:
@@ -138,7 +140,8 @@ def user_pictures(u, cache, cfg, now):
     city = u["tz"].split("/")[-1].replace("_", " ")
     out = [(f"next:{u['chat_id']}", "Coming up", next_sig(u, cache, now), lambda: render.week_image(
         "Coming up", f"Next 7 days · {city} time", week_days(u, cache, cfg, now),
-        "Every match: the card and highlights as soon as it's over"))]
+        f"Time window: kickoffs {u['window_start']}–{u['window_end']}, sent by {u['window_end']}" if has_window(u)
+        else "Every match: the card and highlights as soon as it's over"))]
     mine = {t["team_id"] for t in u["teams"]}
     for key, name, league_id, rows, legend in user_tables(u, cache):
         out.append((f"table:{u['chat_id']}:{key}", name, table_sig(key, rows),

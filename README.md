@@ -10,7 +10,7 @@ Once that worked, I figured plenty of people have the same problem with their ow
 
 ## What you get
 
-Each person follows their own teams and gets **every match of them, as soon as it's over**, whatever time it kicked off:
+Each person follows their own teams and gets **every match of them, as soon as it's over**, whatever time it kicked off. Anyone who'd rather only get the overnight ones can turn on a **time window** (say 01:00–08:00 their time): then only kickoffs inside it are sent, by its end.
 
 0. **Results digest**, when two or more of your matches finished since the last run: one picture of every result, grouped by league in your team order, with WIN/DRAW/LOSS, kickoff time and player of the match. The full cards below follow the same order.
 1. **Match card image**: league-coloured stripe, logos in a glow of each club's colour, score, scorers/red cards/VAR, team stats with comparison bars in the clubs' colours (xG, big chances, shots, passes...), player of the match, next match
@@ -18,7 +18,7 @@ Each person follows their own teams and gets **every match of them, as soon as i
 3. **Highlights video** played right in Telegram, where one is available, shrunk under Telegram's 50 MB limit when needed
 4. **YouTube highlights link** when there's no video for that match. It works for any team you follow: the link comes from the club's own channel, or the league's (Premier League, Serie A...)
 
-Commands like `/next`, `/last` and `/table` answer at any time; `/next` and `/table` answer with pictures (below), and `/settings` changes your teams with buttons. Everything is free and runs in the cloud, so your PC can be off. Each person's chat is cleared once a day (06:55 their time) of the previous day's reports.
+Commands like `/next`, `/last` and `/table` answer at any time; `/next` and `/table` answer with pictures (below), and `/settings` changes your teams and the optional time window with buttons. Everything is free and runs in the cloud, so your PC can be off. Each person's chat is cleared once a day (06:55 their time) of the previous day's reports.
 
 ## How it works
 
@@ -28,7 +28,7 @@ Commands like `/next`, `/last` and `/table` answer at any time; `/next` and `/ta
 | `bot.py`, `futmorning/` | GitHub Actions (free) | Draws the cards and the `/next` and `/table` pictures, fetches and shrinks the video, and uploads each one to Telegram once |
 | `settings.json` | This repo | Shared settings (below) |
 
-The Worker checks every hour. It starts the workflow only when a followed team's match has finished (from full time until 12 hours after kickoff) and someone still lacks its report or video/link. Days without a match use no GitHub minutes at all. Each match is built once; each card and video is uploaded to Telegram once and sent to every other follower by its Telegram file id, so more friends cost almost nothing.
+The Worker checks every hour. It starts the workflow only when a followed team's match has finished (from full time until 12 hours after kickoff; with a time window, only kickoffs inside it, until 5 hours after it closes) and someone still lacks its report or video/link. Days without a match use no GitHub minutes at all. Each match is built once; each card and video is uploaded to Telegram once and sent to every other follower by its Telegram file id, so more friends cost almost nothing.
 
 Nothing is sent twice. Every send is a row in the `deliveries` table, one per match, chat and kind (report, link, video): it's claimed before it goes out and marked sent or failed after, so a retried or overlapping run skips what's already gone. Followers whose messages need no upload are handed to the Worker's delivery queue (Cloudflare Queues, free), one job per person with their messages in order. The queue sends them within seconds, waits and retries when Telegram says to slow down, and after 5 failed tries puts the job on a dead-letter queue, which marks it failed (the next run tries again) and tells you.
 
@@ -41,7 +41,7 @@ If a data source fails, a ⚠️ message with the error is sent to you.
 
 ## Pictures for /next and /table
 
-`/next` shows your next 7 days as a picture, by day in your time, with each match's kickoff in your time. `/table` shows each of your leagues as a picture, your clubs highlighted and the European and relegation places coloured; with more than one league, buttons under it switch between them in the same message.
+`/next` shows your next 7 days as a picture, by day in your time, with each match's kickoff in your time (and, with a time window, whether it's inside it). `/table` shows each of your leagues as a picture, your clubs highlighted and the European and relegation places coloured; with more than one league, buttons under it switch between them in the same message.
 
 The Worker can't draw them (Cloudflare's free plan allows about 10 ms of work per request), so the GitHub run draws them after each report run and stores them in the Worker, which sends them instantly. When someone's pictures are missing or a day old, the Worker starts a short drawing run (about a minute, at most every 3 hours). After you follow or drop a team or change your time zone, `/next` and `/table` answer in text until the next drawing run. `/next Arsenal` and `/table Arsenal` always answer in text.
 
@@ -66,7 +66,8 @@ A club with no official channel found is looked up again after 30 days.
 | `/table` | Your league tables as pictures with buttons to switch league (text with your team marked ▶ for `/table Arsenal`) |
 | `/follow Liverpool` / `/unfollow Liverpool` | Your teams (found for you by name; `/follow` alone shows buttons) |
 | `/timezone London` | Your time zone (default Singapore; `/timezone` alone shows buttons) |
-| `/settings` | Your teams with ⬆️ (reorder: the first leads your digest and tables) and ✖️ (asks before dropping), and shortcuts to `/next`, `/table` and `/report` |
+| `/window 01:00-08:00` | Optional: only get kickoffs in that window, sent by its end. `/window off` goes back to every match |
+| `/settings` | Your teams with ⬆️ (reorder: the first leads your digest and tables) and ✖️ (asks before dropping), every match or a time window, and shortcuts to `/next`, `/table` and `/report` |
 | `/clear` | Asks, then deletes the bot's messages and your commands from the last 48 hours (also a 🧹 button in `/settings`). Telegram doesn't let bots delete older messages |
 | `/teams` | Your teams and settings |
 | `/report` | Full card + highlights of your latest match now, whichever of your teams played it and whatever time it kicked off (`/report Arsenal` for one team) |
@@ -84,7 +85,7 @@ A friend opens the bot in Telegram and sends `/start`. What happens next depends
 
 **Invite links** can carry a tag, so you know where each person came from: `https://t.me/<your bot>?start=github` or `?start=portfolio` (letters, digits, `-` and `_`, up to 32). The tag is saved when they first join, shown in the owner's join message, in `/users` (with a count per tag) and in a **From** column on the admin page. Links without a tag work as before.
 
-Setting up takes two taps. The welcome message's **Set up in the app** button (or the **Settings** menu button) opens a screen of club crests: tap your teams, tap **Start**. That one step joins them (in Open mode), follows the teams, and takes the time zone from their phone; the summary lands in the chat. In the chat itself it's just as short: tap a team, then a city. Teams and time zone can be changed later in the app or with `/settings`. A declined person can't ask again; a removed one can; a banned one is ignored completely.
+Setting up takes two taps. The welcome message's **Set up in the app** button (or the **Settings** menu button) opens a screen of club crests: tap your teams, tap **Start**. That one step joins them (in Open mode), follows the teams, and takes the time zone from their phone; the summary lands in the chat. In the chat itself it's just as short: tap a team, then a city. Teams, time zone and the optional time window can be changed later in the app or with `/settings`. A declined person can't ask again; a removed one can; a banned one is ignored completely.
 
 To stop abuse, whatever the mode: bot accounts are ignored, each person can send at most `MAX_PER_MINUTE` messages or button presses a minute (they're told once to slow down), and anyone who hasn't picked a team 3 days after joining is removed, so drive-by sign-ups don't hold places. Requests you never answered expire after 14 days. Limits are in `worker/wrangler.toml`:
 
@@ -104,6 +105,7 @@ Change a number, then run `npx wrangler deploy` in `worker/`.
 The **Settings** button next to the message box (and the button on `/settings` and in the welcome message) opens a Telegram Mini App with everything on one screen:
 
 - **Teams**: search any team (with crests) or tap a popular club, reorder them (the first leads the digest and tables), remove one
+- **When reports arrive**: every match as soon as it's over (the default), or only a time window: four common windows or any hours
 - **Time zone**: one tap for the phone's own zone, a few common cities, or type any city
 - **Done**: closes the app and sends a summary to the chat
 
@@ -119,7 +121,7 @@ Open the Settings app and tap **Admin dashboard** (only you see it): Telegram vo
 |---|---|---|
 | Top | Places used, people waiting, today's open sign-ups, the delivery queue's depth and oldest job, what was sent and what failed in the last 3 days | |
 | Sign-up | The mode | Switch between open, approval and closed |
-| Users | Everyone: status, teams, time zone, when they joined and were last seen, `/report` use today | Approve, decline, remove, ban, unban |
+| Users | Everyone: status, teams, time zone and window (if on), when they joined and were last seen, `/report` use today | Approve, decline, remove, ban, unban |
 | Deliveries | Messages that failed (with Telegram's error) or got stuck when a run died mid-send | Dismiss one, or send a stuck one again |
 | Quotas | Today and the last 7 days: YouTube API units (10,000 a day free), Cloudflare Queues operations (10,000 a day free), data source requests, queued Telegram messages, GitHub runs, sign-ups; and GitHub's API limit left this hour | |
 | Report runs | The last 5 GitHub runs, with links to their logs | Start a run now |
@@ -203,5 +205,5 @@ Try changes on the [staging bot](docs/staging.md) before merging them: `npm run 
 - No video for some competitions; you get the YouTube link then. If neither club nor the league has uploaded highlights within 30 hours, nothing is sent.
 - Without `YOUTUBE_API_KEY`, new clubs are found with a YouTube search. Channels already saved keep working either way.
 - Videos over 50 MB are re-encoded on the GitHub server, which adds about a minute to that run.
-- A match not sent within 12 hours of kickoff is skipped (use `/report` later).
+- A match not sent within 12 hours of kickoff (with a time window: 5 hours after it closes) is skipped (use `/report` later).
 - Free plans: Cloudflare allows 100,000 requests and 5 million database reads a day. GitHub gives 2,000 Actions minutes a month per account, shared by your private repos; a match day takes a few runs of 1–3 minutes, and the daily picture run about a minute. Logs: `npx wrangler tail` in `worker/`.

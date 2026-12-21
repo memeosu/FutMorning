@@ -3,7 +3,7 @@
 The modules, in the order a run uses them:
   config      timings, limits and settings.json
   store       the Cloudflare Worker's API: users and what was sent
-  schedule    which matches are due now
+  schedule    which matches are due now (and the optional time window)
   matches     the followed teams' matches (primary, backup)
   delivery    builds each match once and sends it to its followers
   report      text report and captions

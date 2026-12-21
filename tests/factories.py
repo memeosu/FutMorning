@@ -162,10 +162,10 @@ def at(s):
     return datetime.fromisoformat(s).astimezone(timezone.utc)
 
 
-def user(chat="1", tz="Asia/Singapore", start="01:00", end="08:00", teams=((REAL, "Real Madrid"),)):
+def user(chat="1", tz="Asia/Singapore", start="01:00", end="08:00", teams=((REAL, "Real Madrid"),), window_on=False):
     from zoneinfo import ZoneInfo
     ts = [{"name": n, "team_id": f, "backup_team_id": None, "youtube": []} for f, n in teams]
-    return {"chat_id": chat, "name": "", "tz": tz, "zone": ZoneInfo(tz), "window_start": start, "window_end": end,
+    return {"chat_id": chat, "name": "", "tz": tz, "zone": ZoneInfo(tz), "window_start": start, "window_end": end, "window_on": window_on,
             "teams": ts, "ids": {t["team_id"] for t in ts}}
 
 

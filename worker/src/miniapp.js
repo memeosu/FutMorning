@@ -5,14 +5,15 @@
 // token. Every API call sends it back (X-Init-Data); checkInitData() verifies the signature
 // and its age, so the chat id it names is the person using the app. No login.
 
-import { followTeam, setTimezone } from "./commands.js";
+import { clearWindow, followTeam, setTimezone, setWindow } from "./commands.js";
 import { getFollows, getUser, isOwner, limits } from "./db.js";
 import { searchTeams } from "./primary.js";
 import { POPULAR, ZONES, doneStep } from "./onboarding.js";
 import { dropImages } from "./pictures.js";
+import { WINDOWS } from "./settings.js";
 import { join, signupMode } from "./signup.js";
 import { send } from "./telegram.js";
-import { findTimezone, fmtTime, validTz } from "./util.js";
+import { findTimezone, fmtTime, toMin, validTz } from "./util.js";
 
 export const INIT_MAX_AGE = 24 * 3600e3; // Telegram's own advice: don't trust old initData
 
@@ -68,6 +69,7 @@ export async function appState(env, chat, now = Date.now()) {
     owner, mode: await signupMode(env), status: user?.status || "none",
     popular: POPULAR.map(([label, id, name, leagueName]) => ({ id, label, name, leagueName, crest: crest(id) })),
     maxTeams: owner ? null : lim.teams, tz: user?.tz || "Asia/Singapore",
+    window: { on: Boolean(user?.window_on), start: user?.window_start || "01:00", end: user?.window_end || "08:00" },
   };
   if (user?.status !== "active") return base;
   const teams = (await getFollows(env, chat)).map((t) => ({ id: t.teamId, name: t.name, crest: crest(t.teamId) }));
@@ -77,6 +79,7 @@ export async function appState(env, chat, now = Date.now()) {
     localTime: fmtTime(new Date(now), user.tz),
     teams,
     zones: ZONES.map(([city, tz]) => ({ city, tz, localTime: fmtTime(new Date(now), tz) })),
+    windows: WINDOWS.map((w) => ({ start: w.slice(0, 5), end: w.slice(6) })),
   };
 }
 
@@ -126,6 +129,14 @@ export async function appApi(request, env, url, now = Date.now()) {
     const tz = validTz(String(body.tz || "")) && String(body.tz).includes("/") ? String(body.tz) : findTimezone(String(body.q || body.tz || "").slice(0, 60));
     if (!tz) return fail("Unknown place: try a big city near you.");
     await setTimezone(env, user, new Intl.DateTimeFormat("en", { timeZone: tz }).resolvedOptions().timeZone);
+  } else if (action === "window") { // {off: true}: every match; {start, end}: only kickoffs in that window
+    if (body.off) await clearWindow(env, user);
+    else {
+      const ok = (s) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(s));
+      const { start, end } = body;
+      if (!ok(start) || !ok(end) || toMin(end) - toMin(start) < 60) return fail("The window must be at least an hour within one day.");
+      await setWindow(env, user, start, end);
+    }
   } else if (action === "done") { // closing the set-up: a summary in the chat
     await send(env, chat, (await doneStep(env, user)).text);
     return Response.json({ ok: true });

@@ -76,15 +76,21 @@ test("settings: follow, reorder, unfollow, with the team limit", async () => {
   assert.deepEqual(r.body.teams.map((t) => t.name), ["Real Madrid"]);
 });
 
-test("settings: time zone from the phone or a city; there's no window to set", async () => {
+test("settings: time zone from the phone or a city, and the optional window", async () => {
   let r = await call("42", "tz", { tz: "Europe/London" });
   assert.equal(r.body.tz, "Europe/London");
   r = await call("42", "tz", { q: "Tokyo" });
   assert.equal(r.body.tz, "Asia/Tokyo");
   assert.equal((await call("42", "tz", { q: "Atlantis" })).status, 400);
-  assert.equal(r.body.window, undefined);
-  assert.equal(r.body.windows, undefined);
-  assert.notEqual((await call("42", "window", { start: "02:00", end: "09:00" })).status, 200);
+  assert.deepEqual(r.body.window, { on: false, start: "01:00", end: "08:00" });
+  assert.equal(r.body.windows.length, 4);
+
+  r = await call("42", "window", { start: "02:00", end: "09:00" });
+  assert.deepEqual(r.body.window, { on: true, start: "02:00", end: "09:00" });
+  assert.equal((await call("42", "window", { start: "08:00", end: "08:30" })).status, 400);
+  assert.equal((await call("42", "window", { start: "25:00", end: "26:00" })).status, 400);
+  r = await call("42", "window", { off: true });
+  assert.deepEqual(r.body.window, { on: false, start: "02:00", end: "09:00" });
 });
 
 test("done sends the summary to the chat", async () => {
@@ -118,6 +124,7 @@ test("first run: one call joins, follows the picks, takes the phone's zone and s
   assert.equal(r.body.status, "active");
   assert.deepEqual(r.body.teams.map((t) => t.name), ["Real Madrid", "Arsenal"]);
   assert.equal(r.body.tz, "Europe/London");
+  assert.equal(r.body.window.on, false, "new people get every match");
   const mine = net.telegram("sendMessage").filter((m) => String(m.chat_id) === "79");
   assert.equal(mine.length, 1, "just the summary: no chat onboarding on top");
   assert.match(mine[0].text, /You're all set!/);

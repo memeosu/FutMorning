@@ -166,7 +166,7 @@ export const APP_JS = String.raw`(function () {
   var M = window.Motion || null;
   var app = document.getElementById("app");
   var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  var state = null, editing = false, editToggled = false, openRow = null, dragging = false;
+  var state = null, editing = false, editToggled = false, openRow = null, dragging = false, customOpen = false;
   var stack = []; // pages: home first, pushed pages after
 
   if (tg) {
@@ -378,6 +378,7 @@ export const APP_JS = String.raw`(function () {
     if (names.length === 1) who = names[0];
     else if (names.length === 2) who = names[0] + " and " + names[1];
     else who = names[0] + ", " + names[1] + " and " + (names.length - 2) + " more";
+    if (s.window.on) return ["Reports on ", el("b", { text: who }), " by ", el("b", { class: "num", text: hm(s.window.end) }), ", " + city(s.tz) + " time."];
     return ["Every match of ", el("b", { text: who }), ", here as soon as it’s over."];
   }
 
@@ -429,14 +430,64 @@ export const APP_JS = String.raw`(function () {
     return row;
   }
 
+  function radioRow(label, on, click, tag) {
+    return el("button", { class: "row", role: "radio", "aria-checked": on ? "true" : "false", on: { click: click } }, [
+      el("span", { class: "body t num" }, [label, tag ? el("span", { class: "tag", text: tag }) : null]),
+      el("span", { style: "width:20px;flex:none;display:grid" }, [on ? icon("check", "check") : null]),
+    ]);
+  }
+
+  // Every match as soon as it's over (the default), or only kickoffs in a time window.
   function deliverySection() {
-    var s = state;
+    var s = state, w = s.window, out = [];
+    var lead = s.teams.length ? s.teams[0].name : "your team";
+    var choice = [
+      radioRow("Every match", !w.on, function () { customOpen = false; pickWindow(null); }, "Recommended"),
+      radioRow("Only a time window", w.on, function () { if (!w.on) pickWindow({ start: w.start, end: w.end }); else render(); }),
+    ];
+    out.push(section("When reports arrive", null, choice, w.on
+      ? ["Only matches that kick off in your window are sent, by its end. Handy if you only want the overnight ones."]
+      : ["Every match’s card, ratings and highlights arrive as soon as it’s over, whatever time it kicks off."]));
+    if (w.on) {
+      var kids = [], cur = w.start + "-" + w.end, preset = false;
+      s.windows.forEach(function (x) {
+        var key = x.start + "-" + x.end, on = key === cur;
+        if (on) preset = true;
+        kids.push(radioRow(span(x), on, function () { customOpen = false; pickWindow(x); }, key === "01:00-08:00" ? "Overnight" : null));
+      });
+      var custom = customOpen || !preset;
+      kids.push(el("button", { class: "row", role: "radio", "aria-checked": preset ? "false" : "true", "aria-expanded": custom ? "true" : "false",
+        on: { click: function () { tick(); customOpen = !custom || !preset; render(); } } }, [
+        el("span", { class: "body t", text: "Other hours" }),
+        preset ? icon(custom ? "down" : "right", "chev") : el("span", { style: "width:20px;flex:none;display:grid" }, [icon("check", "check")]),
+      ]));
+      if (custom) {
+        kids.push(pickRow("Kickoffs from", w.start, 0, function (v) { saveWindow(v, w.end); }));
+        kids.push(pickRow("Report ready by", w.end, 60, function (v) { saveWindow(w.start, v); }));
+      }
+      out.push(section("Time window", null, kids, ["When ", el("b", { text: lead }), " kicks off between ", el("b", { class: "num", text: hm(w.start) }), " and ",
+        el("b", { class: "num", text: hm(w.end) }), " your time, the card, ratings and highlights are here by ", el("b", { class: "num", text: hm(w.end) }), "."]));
+    }
     var zone = el("button", { class: "row", "data-key": "tz", on: { click: function () { tick(); push(zonePage()); } } }, [
       el("span", { class: "body t", text: "Time zone" }),
       el("span", { class: "v num", text: city(s.tz) + " \u00b7 " + hm(s.localTime) }),
       icon("right", "chev"),
     ]);
-    return section("Where you are", null, [zone], ["Kickoff times are shown in this zone. Every match’s card, ratings and highlights arrive as soon as it’s over."]);
+    out.push(section("Where you are", null, [zone], [w.on ? "Kickoff times and your window are in this zone." : "Kickoff times are shown in this zone."]));
+    return el("div", {}, out);
+  }
+
+  function pickRow(label, value, minMinutes, onPick) {
+    var sel = el("select", { "aria-label": label }), seen = false;
+    for (var h = 0; h < 24; h++) {
+      var v = (h < 10 ? "0" : "") + h + ":00";
+      if (h * 60 < minMinutes) continue;
+      if (v === value) seen = true;
+      sel.appendChild(el("option", { value: v, selected: v === value, text: cap(hm(v)) }));
+    }
+    if (!seen) sel.insertBefore(el("option", { value: value, selected: true, text: cap(hm(value)) }), sel.firstChild);
+    sel.addEventListener("change", function () { onPick(sel.value); });
+    return el("label", { class: "row pick" }, [el("span", { class: "body t", text: label }), el("span", { class: "v num", text: cap(hm(value)) }), icon("updown", "chev"), sel]);
   }
 
   function ownerSection() {
@@ -511,7 +562,7 @@ export const APP_JS = String.raw`(function () {
   }
 
   function zonePage() {
-    var p = screen("Time zone", ["Kickoff times follow this zone."]);
+    var p = screen("Time zone", ["Kickoff times and your time window, if you set one, follow this zone."]);
     var input = el("input", { type: "search", placeholder: "Search for a city", enterkeyhint: "done", "aria-label": "Search for a city" });
     input.addEventListener("keydown", function (e) {
       if (e.key === "Enter" && input.value.trim()) { input.blur(); setZone({ q: input.value.trim() }, "Time zone updated"); }
@@ -854,7 +905,22 @@ export const APP_JS = String.raw`(function () {
     }
     change("order", { ids: teams.map(function (t) { return t.id; }) }, null);
   }
+  // w null: every match; {start, end}: only kickoffs in that window
+  function pickWindow(w) {
+    var cur = state.window;
+    if (w ? (cur.on && w.start === cur.start && w.end === cur.end) : !cur.on) { render(); return; }
+    tick();
+    state.window = w ? { on: true, start: w.start, end: w.end } : { on: false, start: cur.start, end: cur.end };
+    render();
+    change("window", w || { off: true }, null);
+  }
   function toMin(t) { return Number(t.slice(0, 2)) * 60 + Number(t.slice(3)); }
+  function saveWindow(start, end) {
+    if (toMin(end) - toMin(start) < 60) { toast("Make it at least an hour, within one day"); haptic("error"); render(); return; }
+    state.window = { on: true, start: start, end: end };
+    render();
+    change("window", { start: start, end: end }, null);
+  }
   function finish() {
     tg.MainButton.showProgress();
     api("done", {}).then(function () { haptic("success"); tg.close(); })

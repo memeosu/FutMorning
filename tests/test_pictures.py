@@ -33,7 +33,10 @@ def test_week_days(cfg):
     today = days[0]["rows"][0]
     assert today["home"]["name"] == "Girona" and today["time"] == "19:00"
     assert days[2]["rows"][0]["time"] == "TBC"
-    assert "morning" not in days[1]["rows"][0]  # every match is sent: nothing to mark
+    assert days[1]["rows"][0]["morning"] is None  # every match is sent: nothing to mark
+    windowed = bot.week_days(user(window_on=True), {8633: TEAM}, cfg, NOW)
+    assert windowed[1]["rows"][0]["morning"] is True  # 04:00 Singapore, inside 01:00-08:00
+    assert windowed[0]["rows"][0]["morning"] is False  # 19:00 Singapore
 
 
 def test_user_pictures_raise_when_data_is_missing(cfg, patch):

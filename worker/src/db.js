@@ -49,6 +49,8 @@ export const MIGRATIONS = [
   },
   // where each person came from: the tag in their invite link (t.me/<bot>?start=github), if any
   { id: 7, name: "users.source", sql: ["ALTER TABLE users ADD COLUMN source TEXT"] },
+  // the time window is optional: off (every match as soon as it's over) unless someone turns it on
+  { id: 8, name: "users.window_on", sql: ["ALTER TABLE users ADD COLUMN window_on INTEGER NOT NULL DEFAULT 0"] },
 ];
 
 const DONE_ALREADY = /duplicate column|already exists/i;
@@ -107,7 +109,7 @@ export async function apiUsers(env) {
   const { results: users } = await env.DB.prepare("SELECT * FROM users WHERE status = 'active'").all();
   const { results: follows } = await env.DB.prepare("SELECT * FROM follows ORDER BY COALESCE(pos, rowid), rowid").all();
   return users.map((u) => ({
-    chat_id: u.chat_id, name: u.name, tz: u.tz, window_start: u.window_start, window_end: u.window_end,
+    chat_id: u.chat_id, name: u.name, tz: u.tz, window_start: u.window_start, window_end: u.window_end, window_on: Boolean(u.window_on),
     teams: follows.filter((f) => f.chat_id === u.chat_id)
       .map((f) => ({ name: f.name, team_id: f.fotmob, backup_team_id: f.espn ?? null, youtube: JSON.parse(f.youtube || "[]") })),
   }));

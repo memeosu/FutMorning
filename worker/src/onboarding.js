@@ -1,6 +1,6 @@
 // Onboarding in the chat: a team, then the time zone, and done. The Mini App does the same in two taps.
 
-import { HIGHLIGHTS, followTeam, setTimezone } from "./commands.js";
+import { HIGHLIGHTS, followTeam, setTimezone, tzSet } from "./commands.js";
 import { getFollows } from "./db.js";
 import { searchTeams } from "./primary.js";
 import { appButton, send, tg } from "./telegram.js";
@@ -66,8 +66,9 @@ export async function doneStep(env, user) {
     "",
     `⚽ Teams: ${teams.join(", ") || "none yet (add one with /follow Real Madrid)"}`,
     `🕐 Time zone: ${esc(user.tz)} (now ${fmtTime(new Date(), user.tz)})`,
+    ...(user.window_on ? [`🌅 Only kickoffs ${user.window_start}–${user.window_end}, sent by ${user.window_end} (change it in /settings)`] : []),
     "",
-    "For every match of your teams, as soon as it's over:",
+    user.window_on ? "For each match in your time window:" : "For every match of your teams, as soon as it's over:",
     "• the match card",
     "• lineups with player ratings",
     "• the highlights video, or a link where there's no video",
@@ -128,13 +129,13 @@ export async function onboardAction(env, user, [step, arg, flag], q) {
     await setOnboard(env, user, null);
     await setTimezone(env, user, arg);
     await edit(solo ? { text: tzDone(user) } : await doneStep(env, user));
-  } else if (step === "w") { // a window button on an old onboarding message: there's no window to pick now
+  } else if (step === "w") { // a window button on an old onboarding message: windows are set in /settings now
     await edit(await doneStep(env, user));
   }
   return "";
 }
 
-export const tzDone = (user) => `🕐 Time zone set to <b>${esc(user.tz)}</b> (now ${fmtTime(new Date(), user.tz)}). Kickoff times are shown in it.`;
+export const tzDone = tzSet;
 
 // Plain text while a step is waiting for it.
 export async function onboardText(env, user, text) {

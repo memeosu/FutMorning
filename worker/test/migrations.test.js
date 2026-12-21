@@ -28,6 +28,8 @@ test("a database from before schema_migrations is adopted as it is", async () =>
   await ensureSchema(env);
   assert.deepEqual(await recorded(env), ALL);
   assert.equal((await env.DB.prepare("SELECT name FROM users WHERE chat_id = '7'").first()).name, "Sam");
+  // the time window is off for people who had one: every match from now on
+  assert.equal((await env.DB.prepare("SELECT window_on FROM users WHERE chat_id = '7'").first()).window_on, 0);
 });
 
 test("what bot.py kept per match is copied into the deliveries ledger", async () => {

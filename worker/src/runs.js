@@ -5,16 +5,30 @@ import { delivered } from "./deliveries.js";
 import { UA, fixtures, primaryTeam } from "./primary.js";
 import { expectedPictures, storedImages, tablesMatch } from "./pictures.js";
 import { tally } from "./usage.js";
-import { DAY } from "./util.js";
+import { DAY, startOfDay, toMin } from "./util.js";
 
 // Hourly at :05. A run is started only if some user follows a team whose match is over
 // (from 1h45 after kickoff, until 12 hours after it) and they haven't fully had it yet
-// (report, plus the video or YouTube link). Most hours nothing is started.
+// (report, plus the video or YouTube link). Someone who turned on a time window gets only
+// kickoffs inside it, from 1h45 after it opens until 5 hours after it closes.
+// Most hours nothing is started.
 export const FINISH_AFTER = 105 * 60e3; // a match can't be over sooner after kickoff
 
 export const DELIVER_FOR = 12 * 3600e3; // as in bot.py: how long after kickoff a match is still sent
 
 export const VIDEO_WAIT = 8 * 3600e3; // as in bot.py: how long after kickoff a video may still be on its way
+
+export const WINDOW_GRACE = 5 * 3600e3; // as in bot.py: with a time window, how long after it closes
+
+// Which kickoffs u may have due now: a test for a kickoff time, or null for none.
+export function wanted(u, now) {
+  if (!u.window_on) return (ko) => ko + FINISH_AFTER <= now && now < ko + DELIVER_FOR;
+  const open = [0, 1].map((back) => { // today and, for late windows, yesterday
+    const day = startOfDay(now, u.tz) - back * DAY;
+    return [day + toMin(u.window_start) * 60e3, day + toMin(u.window_end) * 60e3];
+  }).filter(([start, end]) => start + FINISH_AFTER <= now && now < end + WINDOW_GRACE);
+  return open.length ? (ko) => open.some(([start, end]) => start <= ko && ko < end) : null;
+}
 
 export async function maybeStartRun(env, now = Date.now(), dispatch = true) {
   const { results: users } = await env.DB.prepare("SELECT * FROM users WHERE status = 'active'").all();
@@ -30,12 +44,14 @@ export async function maybeStartRun(env, now = Date.now(), dispatch = true) {
   const pending = [];
   for (const u of users) {
     const teams = follows.filter((f) => f.chat_id === u.chat_id).map((f) => f.fotmob);
+    const due = wanted(u, now);
+    if (!due) continue;
     for (const id of teams) {
       const d = await teamPage(id);
       if (!d) { pending.push(`${u.chat_id}: the primary source unreachable for ${id}`); continue; }
       for (const f of fixtures(d)) {
         const ko = Date.parse(f.status?.utcTime);
-        if (f.status?.cancelled || !(ko + FINISH_AFTER <= now && now < ko + DELIVER_FOR)) continue;
+        if (f.status?.cancelled || !due(ko)) continue;
         if (!f.status?.finished && now - ko < 4 * 3600e3) continue; // still playing: nothing to send yet
         const key = matchKey(ko, f.id), st = state[key] || {};
         const old = st.chats?.[u.chat_id] || {}, ledger = sent[key]?.[u.chat_id] || {};

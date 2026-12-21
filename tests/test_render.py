@@ -37,10 +37,11 @@ def test_week_and_table_pictures(cfg):
     from datetime import datetime, timezone
     now = datetime(2026, 12, 7, 12, tzinfo=timezone.utc)
     team = load("primary_team_8633.json")
-    pics = bot.user_pictures(user(), {8633: team}, cfg, now)
-    assert [key for key, *_ in pics] == ["next:1", "table:1:87", "table:1:42-0"]
-    for _, _, _, draw in pics:
-        png_size(draw())
+    for u in (user(), user(window_on=True)):
+        pics = bot.user_pictures(u, {8633: team}, cfg, now)
+        assert [key for key, *_ in pics] == ["next:1", "table:1:87", "table:1:42-0"]
+        for _, _, _, draw in pics:
+            png_size(draw())
 
 
 def test_digest_picture():

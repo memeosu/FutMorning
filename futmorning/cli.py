@@ -2,17 +2,17 @@
 import argparse
 import os
 import sys
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from html import escape
 
-from .config import BOT_API, DELIVER_FOR, SAME_MATCH, VIDEO_WAIT, load_config
+from .config import BOT_API, DELIVER_FOR, SAME_MATCH, VIDEO_WAIT, WINDOW_GRACE, load_config
 from .delivery import build_match, card_order, deliver, send_digest
 from .highlights import load_channels, save_channels, save_usage
 from .ledger import Ledger
 from .matches import find_matches
 from .pictures import refresh_images
 from .primary import primary_match
-from .schedule import delivering, due, window
+from .schedule import delivering, due, in_window, window
 from .store import load_state, load_users, save_state
 from .telegram import redact, save_messages, tg_send
 from .util import parse_time
@@ -63,7 +63,7 @@ def main():
         if not any(r for _, r in plan):
             raise RuntimeError(f"match {args.match} isn't a match of a followed team")
         print(f"match {args.match}: on request")
-    elif args.date:  # every match of that day, in each user's own time zone
+    elif args.date:  # that day's matches, in each user's own time zone (and window, if they set one)
         day = date.fromisoformat(args.date)
         since = min(window(u, day)[0] for u in users)
         until = max(window(u, day)[1] for u in users)
@@ -71,13 +71,15 @@ def main():
         plan = [(c, [u for u in users if u["ids"] & c["teams"] and window(u, day)[0] <= c["kickoff"] < window(u, day)[1]])
                 for c in matches]
         print(f"{day}: {len(matches)} match(es)")
-    else:  # every match of a followed team, as soon as it's over
+    else:  # each match as soon as it's over (with a time window: only kickoffs inside it)
         active = [u for u in users if delivering(u, now)]
-        print(f"{len(users)} user(s), {len(active)} following a team")
+        print(f"{len(users)} user(s), {len(active)} who may have something due")
         if not active:
             return
-        matches = find_matches(active, now - DELIVER_FOR, now)
-        plan = [(c, [u for u in active if u["ids"] & c["teams"] and due(u, c["kickoff"], now)]) for c in matches]
+        # a windowed kickoff can be due until a day (the longest window) plus WINDOW_GRACE later
+        matches = find_matches(active, now - max(DELIVER_FOR, timedelta(days=1) + WINDOW_GRACE), now)
+        plan = [(c, [u for u in active if u["ids"] & c["teams"]
+                     and in_window(u, c["kickoff"]) and due(u, c["kickoff"], now)]) for c in matches]
 
     errors = []
     try:

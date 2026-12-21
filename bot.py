@@ -2,8 +2,8 @@
 """Morning football report -> Telegram.
 
 For every user of the bot (kept by the Cloudflare Worker in worker/), finds the
-matches of their teams that kicked off inside their morning window (default
-01:00-08:00 their time) and, once each is finished, sends:
+matches of their teams (all of them, or only kickoffs inside their time window if
+they turned one on) and, once each is finished, sends:
   1. Score, timeline, team stats (xG, big chances...), player ratings
   2. The highlights video itself, where a source has one (shrunk to fit Telegram if needed)
   3. The official YouTube highlights link, when there's no video
