@@ -1,6 +1,6 @@
 """The research tools read the match the bot sent and answer in short plain text."""
 from match_analyst import tools
-from match_analyst.schema import Match
+from match_analyst.schema import Match, Stat
 
 
 def test_stats_lookup_filters_by_words_and_compares_halves(match):
@@ -9,6 +9,12 @@ def test_stats_lookup_filters_by_words_and_compares_halves(match):
     assert first.splitlines() == ["FirstHalf: stat | Real Madrid | Barcelona", "Duels won | 29 | 21"]
     assert second.endswith("Duels won | 19 | 34")
     assert "Accurate passes | 390 (84%) | 512 (89%)" in tools.lookup_stats(match)
+
+
+def test_possession_gets_its_percent_sign(match):
+    """The source sends possession as bare numbers."""
+    bare = match.model_copy(update={"stats": {"All": [Stat(key="BallPossesion", title="Ball possession", home="44", away="56")]}})
+    assert tools.lookup_stats(bare).endswith("Ball possession | 44% | 56%")
 
 
 def test_stats_lookup_says_what_there_is_when_nothing_matches(match):

@@ -39,9 +39,9 @@ def asks(*calls):
 
 
 SUBMIT = {"headline": "Barcelona won the middle after the break",
-          "points": ["Madrid won 58% of duels before half-time and 41% after.",
-                     "Barcelona's xG after the hour was 1.31 to Madrid's 0.12.",
-                     "Pedri (8.4) ran the second half."],
+          "points": ["Barcelona had 56% of the ball and 15 shots to 9.",
+                     "Barcelona's xG was 1.88 to Madrid's 0.93.",
+                     "Raphinha's goal in the 64th minute turned it."],
           "verdict": "Barcelona took the midfield and the game with it."}
 
 

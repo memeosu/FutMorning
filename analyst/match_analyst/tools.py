@@ -22,6 +22,12 @@ def minute_of(text):
     return int(hit.group(1)) if hit else 0
 
 
+def shown(stat):
+    """(home, away) as text. Possession comes without its % sign from the source."""
+    pct = stat.key == "BallPossesion"
+    return tuple(f"{v}%" if pct and v.isdigit() else v for v in (stat.home, stat.away))
+
+
 def lookup_stats(m: Match, period="All", query=None):
     if period not in m.stats:
         have = ", ".join(p for p in PERIODS if p in m.stats) or "none"
@@ -34,7 +40,7 @@ def lookup_stats(m: Match, period="All", query=None):
             titles = ", ".join(s.title for s in m.stats[period])
             return f"No stat matches {query!r} in {period}. Available: {titles}."
     lines = [f"{period}: stat | {m.home.name} | {m.away.name}"]
-    lines += [f"{s.title} | {s.home} | {s.away}" for s in rows]
+    lines += [" | ".join((s.title, *shown(s))) for s in rows]
     return "\n".join(lines)
 
 
@@ -165,7 +171,8 @@ def player_ratings_tool(side: Literal["home", "away"] | None = None, state: Stat
 def submit_analysis(headline: str, points: list[str], verdict: str) -> str:
     """Hand in the finished breakdown. Call this once, last.
     headline: the one tactical story of the match, at most 12 words.
-    points: three to five short paragraphs, each one claim backed by a number from the tools.
+    points: three to five, at most 50 words each, one claim a point, backed by a number from the tools,
+    quoted as the tools give it (numbers you add up or work out yourself are rejected).
     verdict: one sentence on what decided it."""
     return "Submitted."
 

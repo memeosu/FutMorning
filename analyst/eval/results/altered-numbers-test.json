@@ -1,0 +1,36 @@
+{
+ "deepseek-flash": {
+  "percent": {
+   "altered": 141,
+   "caught": 102,
+   "rate": 0.723
+  },
+  "decimal": {
+   "altered": 686,
+   "caught": 538,
+   "rate": 0.784
+  },
+  "integer": {
+   "altered": 1302,
+   "caught": 310,
+   "rate": 0.238
+  }
+ },
+ "deepseek-v4-pro": {
+  "percent": {
+   "altered": 21,
+   "caught": 15,
+   "rate": 0.714
+  },
+  "decimal": {
+   "altered": 135,
+   "caught": 107,
+   "rate": 0.793
+  },
+  "integer": {
+   "altered": 184,
+   "caught": 48,
+   "rate": 0.261
+  }
+ }
+}

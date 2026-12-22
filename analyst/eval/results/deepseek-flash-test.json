@@ -1,0 +1,49 @@
+{
+ "model": "deepseek-flash",
+ "judge": "deepseek-v4-pro",
+ "stopped_by_account_limit": 0,
+ "matches": 64,
+ "failed": 0,
+ "errors": [],
+ "sent_back": 4,
+ "points_dropped": 0,
+ "tool_calls": {
+  "median": 8.0,
+  "p95": 10
+ },
+ "seconds": {
+  "median": 16.1,
+  "p95": 24.7
+ },
+ "cost_usd": {
+  "median": 0.0037,
+  "p95": 0.0056,
+  "total": 0.241
+ },
+ "first": {
+  "submissions": 64,
+  "points": 314,
+  "numbers": 2296,
+  "numbers_unsupported": 4,
+  "unsupported_rate": 0.0017,
+  "judged_points": 5,
+  "judge": {
+   "supported": 4,
+   "partly": 1,
+   "unsupported": 0
+  }
+ },
+ "final": {
+  "submissions": 64,
+  "points": 314,
+  "numbers": 2294,
+  "numbers_unsupported": 0,
+  "unsupported_rate": 0.0,
+  "judged_points": 5,
+  "judge": {
+   "supported": 4,
+   "partly": 1,
+   "unsupported": 0
+  }
+ }
+}

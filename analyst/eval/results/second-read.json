@@ -1,0 +1,93 @@
+{
+ "reader": "a language model with the match data in front of it, not a person; model names were visible",
+ "analyst_points": {
+  "deepseek-flash": {
+   "5795571": [
+    "supported",
+    "partly",
+    "supported",
+    "supported",
+    "supported"
+   ],
+   "5749783": [
+    "partly",
+    "supported",
+    "supported",
+    "supported",
+    "supported"
+   ],
+   "5795572": [
+    "supported",
+    "supported",
+    "supported",
+    "supported",
+    "supported"
+   ],
+   "1000025098": [
+    "partly",
+    "supported",
+    "supported",
+    "supported",
+    "partly"
+   ],
+   "1000025101": [
+    "supported",
+    "supported",
+    "supported",
+    "supported",
+    "partly"
+   ]
+  },
+  "deepseek-v4-pro": {
+   "5795571": [
+    "supported",
+    "supported",
+    "supported",
+    "supported",
+    "supported"
+   ],
+   "5749783": [
+    "supported",
+    "supported",
+    "partly",
+    "supported",
+    "supported"
+   ],
+   "5795572": [
+    "supported",
+    "supported",
+    "partly",
+    "supported",
+    "supported"
+   ],
+   "1000025098": [
+    "supported",
+    "supported",
+    "supported",
+    "supported",
+    "supported"
+   ],
+   "1000025101": [
+    "supported",
+    "supported",
+    "partly",
+    "partly",
+    "partly"
+   ]
+  }
+ },
+ "judge_labels": {
+  "split": "15 from dev, 5 from test",
+  "read": 20,
+  "agreed": 19,
+  "disagreed": [
+   {
+    "match_id": "5795566",
+    "point": 5,
+    "judge": "supported",
+    "reader": "partly"
+   }
+  ],
+  "judge_labels_visible": true
+ }
+}

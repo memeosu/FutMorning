@@ -1,0 +1,51 @@
+{
+ "model": "deepseek-v4-pro",
+ "judge": "deepseek-v4-pro",
+ "stopped_by_account_limit": 12,
+ "matches": 13,
+ "failed": 1,
+ "errors": [
+  "OpenAIInvalidRequestError: Error code: 400 - An assistant message with 'tool_calls' must be followed by tool messages responding to each 'tool_call_id'. (insufficient tool messages following tool_calls message)"
+ ],
+ "sent_back": 0,
+ "points_dropped": 0,
+ "tool_calls": {
+  "median": 6,
+  "p95": 44
+ },
+ "seconds": {
+  "median": 100.7,
+  "p95": 220.3
+ },
+ "cost_usd": {
+  "median": 0.0233,
+  "p95": 0.0536,
+  "total": 0.328
+ },
+ "first": {
+  "submissions": 12,
+  "points": 56,
+  "numbers": 353,
+  "numbers_unsupported": 0,
+  "unsupported_rate": 0.0,
+  "judged_points": 0,
+  "judge": {
+   "supported": 0,
+   "partly": 0,
+   "unsupported": 0
+  }
+ },
+ "final": {
+  "submissions": 12,
+  "points": 56,
+  "numbers": 353,
+  "numbers_unsupported": 0,
+  "unsupported_rate": 0.0,
+  "judged_points": 0,
+  "judge": {
+   "supported": 0,
+   "partly": 0,
+   "unsupported": 0
+  }
+ }
+}

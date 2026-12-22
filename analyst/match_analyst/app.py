@@ -19,13 +19,14 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Header, HTTPException
 
 from .graph import AnalysisFailed, analyse, build_graph
+from .prices import cost_usd
 from .schema import AnalysisRequest, AnalysisResponse
 
 log = logging.getLogger("match_analyst")
 
 CACHE_TTL = 6 * 3600
 TIMEOUT = float(os.getenv("ANALYSIS_TIMEOUT", "240"))  # seconds for one analysis, tools included
-DEFAULT_MODEL = "deepseek:deepseek-v4-pro"
+DEFAULT_MODEL = "deepseek:deepseek-flash"
 
 
 def make_llm():
@@ -115,11 +116,13 @@ def create_app(llm=None, api_key=None, model_name=None):
 
     async def run(req: AnalysisRequest):
         started = time.monotonic()
-        result, calls = await asyncio.wait_for(analyse(state["graph"], req.match, req.focus_team_id), TIMEOUT)
-        log.info("analysed %s for %s: %d tool calls, %.1f s", req.match.match_id, req.focus_team_id, calls,
-                 time.monotonic() - started)
-        return AnalysisResponse(**result.model_dump(), match_id=req.match.match_id,
-                                focus_team_id=req.focus_team_id, model=state["model"], tool_calls=calls)
+        out = await asyncio.wait_for(analyse(state["graph"], req.match, req.focus_team_id), TIMEOUT)
+        seconds = round(time.monotonic() - started, 1)
+        usage = out.usage.model_copy(update={"cost_usd": cost_usd(state["model"], out.usage)})
+        log.info("analysed %s for %s: %d tool calls, %.1f s, %d numbers sent back, %d points dropped", req.match.match_id,
+                 req.focus_team_id, out.tool_calls, seconds, out.checks.unsupported_first, out.checks.dropped)
+        return AnalysisResponse(**out.result.model_dump(), match_id=req.match.match_id, focus_team_id=req.focus_team_id,
+                                model=state["model"], tool_calls=out.tool_calls, seconds=seconds, usage=usage, checks=out.checks)
 
     return app
 

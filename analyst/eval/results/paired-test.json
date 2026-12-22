@@ -1,0 +1,116 @@
+{
+ "match_ids": [
+  "1000025098",
+  "1000025101",
+  "5749783",
+  "5794006",
+  "5795555",
+  "5795571",
+  "5795572",
+  "5868175",
+  "5881255",
+  "5881266",
+  "5904831",
+  "6739515"
+ ],
+ "models": [
+  {
+   "model": "deepseek-flash",
+   "judge": "deepseek-v4-pro",
+   "stopped_by_account_limit": 0,
+   "matches": 12,
+   "failed": 0,
+   "errors": [],
+   "sent_back": 0,
+   "points_dropped": 0,
+   "tool_calls": {
+    "median": 8.0,
+    "p95": 10
+   },
+   "seconds": {
+    "median": 12.5,
+    "p95": 22.5
+   },
+   "cost_usd": {
+    "median": 0.0029,
+    "p95": 0.005,
+    "total": 0.038
+   },
+   "first": {
+    "submissions": 12,
+    "points": 59,
+    "numbers": 449,
+    "numbers_unsupported": 0,
+    "unsupported_rate": 0.0,
+    "judged_points": 0,
+    "judge": {
+     "supported": 0,
+     "partly": 0,
+     "unsupported": 0
+    }
+   },
+   "final": {
+    "submissions": 12,
+    "points": 59,
+    "numbers": 449,
+    "numbers_unsupported": 0,
+    "unsupported_rate": 0.0,
+    "judged_points": 0,
+    "judge": {
+     "supported": 0,
+     "partly": 0,
+     "unsupported": 0
+    }
+   }
+  },
+  {
+   "model": "deepseek-v4-pro",
+   "judge": "deepseek-v4-pro",
+   "stopped_by_account_limit": 0,
+   "matches": 12,
+   "failed": 0,
+   "errors": [],
+   "sent_back": 0,
+   "points_dropped": 0,
+   "tool_calls": {
+    "median": 6.0,
+    "p95": 44
+   },
+   "seconds": {
+    "median": 107.5,
+    "p95": 220.3
+   },
+   "cost_usd": {
+    "median": 0.0233,
+    "p95": 0.0536,
+    "total": 0.324
+   },
+   "first": {
+    "submissions": 12,
+    "points": 56,
+    "numbers": 353,
+    "numbers_unsupported": 0,
+    "unsupported_rate": 0.0,
+    "judged_points": 0,
+    "judge": {
+     "supported": 0,
+     "partly": 0,
+     "unsupported": 0
+    }
+   },
+   "final": {
+    "submissions": 12,
+    "points": 56,
+    "numbers": 353,
+    "numbers_unsupported": 0,
+    "unsupported_rate": 0.0,
+    "judged_points": 0,
+    "judge": {
+     "supported": 0,
+     "partly": 0,
+     "unsupported": 0
+    }
+   }
+  }
+ ]
+}

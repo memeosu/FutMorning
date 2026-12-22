@@ -5,6 +5,8 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 
 from match_analyst import app as service
+from match_analyst.prices import cost_usd
+from match_analyst.schema import Usage
 
 KEY = {"Authorization": "Bearer secret"}
 
@@ -31,6 +33,8 @@ def test_an_analysis_comes_back_and_is_kept(client, match):
     got = r.json()
     assert got["headline"] == SUBMIT["headline"] and got["match_id"] == "4002" and got["focus_team_id"] == REAL
     assert got["model"] == "scripted" and got["tool_calls"] == 1 and got["cached"] is False
+    assert got["seconds"] >= 0 and got["checks"] == {"unsupported_first": 0, "revised": False, "dropped": 0}
+    assert got["usage"] == {"input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "cost_usd": None}  # no price for "scripted"
     again = c.post("/v1/analyses", json=body(match), headers=KEY).json()
     assert again["cached"] is True and again["points"] == got["points"]  # no second model call: none scripted
 
@@ -79,6 +83,12 @@ def test_the_cache_forgets_old_answers_and_stays_small():
 def test_the_model_comes_from_the_environment(monkeypatch):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test")
     llm = service.make_llm()
-    assert type(llm).__name__ == "ChatDeepSeek" and llm.model_name == "deepseek-v4-pro"
-    monkeypatch.setenv("ANALYST_MODEL", "deepseek:deepseek-flash")
-    assert service.make_llm().model_name == "deepseek-flash"
+    assert type(llm).__name__ == "ChatDeepSeek" and llm.model_name == "deepseek-flash"
+    monkeypatch.setenv("ANALYST_MODEL", "deepseek:deepseek-v4-pro")
+    assert service.make_llm().model_name == "deepseek-v4-pro"
+
+
+def test_the_cost_is_worked_out_at_peak_prices():
+    usage = Usage(input_tokens=1_000_000, cached_tokens=400_000, output_tokens=100_000)
+    assert cost_usd("deepseek-flash", usage) == pytest.approx(0.4 * 0.006 + 0.6 * 0.30 + 0.1 * 1.20)
+    assert cost_usd("some-other-model", usage) is None

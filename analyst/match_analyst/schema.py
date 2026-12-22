@@ -72,7 +72,7 @@ class AnalysisRequest(BaseModel):
 class Analysis(BaseModel):
     headline: str
     points: list[str]
-    verdict: str
+    verdict: str                    # empty if its numbers didn't check out
 
     @field_validator("headline")
     @classmethod
@@ -82,7 +82,7 @@ class Analysis(BaseModel):
     @field_validator("points")
     @classmethod
     def _few_points(cls, v):
-        return [_clip(p, 400) for p in v if p.strip()][:5]
+        return [_clip(p, 500) for p in v if p.strip()][:5]
 
     @field_validator("verdict")
     @classmethod
@@ -90,14 +90,36 @@ class Analysis(BaseModel):
         return _clip(v, 300)
 
 
+class Usage(BaseModel):
+    """Tokens over every model call of one analysis. cached_tokens are part of input_tokens."""
+    input_tokens: int = 0
+    cached_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float | None = None   # None when the model's price isn't known
+
+
+class Checks(BaseModel):
+    """What the number check found (grounding.py)."""
+    unsupported_first: int = 0      # numbers in the first submission that the data doesn't have
+    revised: bool = False           # it was sent back once to be fixed
+    dropped: int = 0                # points left out because they still had one
+
+
 class AnalysisResponse(Analysis):
     match_id: str
     focus_team_id: int | None
     model: str
     tool_calls: int
+    seconds: float
+    usage: Usage
+    checks: Checks
     cached: bool = False
 
 
 def _clip(s, n):
+    """At most n characters: whole sentences if one fits, so no figure is cut in half."""
     s = " ".join(str(s).split())
-    return s if len(s) <= n else s[: n - 1].rstrip() + "…"
+    if len(s) <= n:
+        return s
+    end = max(s.rfind(stop, 0, n) for stop in (". ", "! ", "? "))
+    return s[: end + 1] if end > 0 else s[: n - 1].rsplit(" ", 1)[0].rstrip() + "…"
