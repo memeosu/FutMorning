@@ -226,8 +226,8 @@ bot.py              entry point for the GitHub run (python bot.py --help)
 futmorning/         the bot, one module per job: primary, backup, highlights, delivery, telegram, pictures, render...
 worker/src/         the Worker: index.ts routes requests, api.ts is bot.py's API; runs, deliveries, pictures, db...
                     history.ts has the stored matches and their tools, mcp.ts offers them, metrics.ts the status page
-                    miniapp.js is the Settings app's API, miniapp-page.js its page; vendor/motion.js the bundled Motion
-worker/scripts/     vendor-motion.mjs rebuilds vendor/motion.js
+                    miniapp.ts is the Settings app's API, miniapp-page.ts its page; vendor/motion.ts the bundled Motion
+worker/scripts/     vendor-motion.mjs rebuilds vendor/motion.ts
 analyst/            the match analyst: match_analyst/ (schema, tools, graph, app), its tests and Dockerfile
 tests/              bot tests (pytest), and the fixtures both test suites share
 worker/test/        Worker tests (node --test), with D1 on Node's built-in SQLite

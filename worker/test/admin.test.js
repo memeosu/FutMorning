@@ -124,3 +124,13 @@ test("signing out ends the session", async () => {
   await req("/admin/logout", { method: "POST", headers: { cookie, origin: "https://bot.example" } });
   assert.equal((await req("/admin", { headers: { cookie } })).status, 401);
 });
+
+test("the page still opens when GitHub answers without the runs or the limit", async () => {
+  const { cookie } = await signIn();
+  net = fakeFetch({ github: 200 }); // "{}" to everything
+  const r = await req("/admin", { headers: { cookie } });
+  assert.equal(r.status, 200);
+  const page = await r.text();
+  assert.match(page, /No runs yet\./);
+  assert.match(page, /no rate limit in the answer/);
+});

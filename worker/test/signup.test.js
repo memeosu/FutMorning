@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import worker, { _test } from "../src/index.ts";
-import { setSignupMode } from "../src/signup.js";
+import { setSignupMode } from "../src/signup.ts";
 import { flushUsage } from "../src/usage.ts";
 import { OWNER, fakeFetch, makeCtx, makeEnv, telegramUpdate } from "./helpers.js";
 
@@ -93,7 +93,7 @@ test("people who never pick a team give their place back after 3 days", async ()
     ["42", "active", now - 4 * day], ["43", "active", now - 1 * day], ["44", "active", now - 4 * day], ["45", "pending", now - 20 * day],
   ].map(([c, s, t]) => env.DB.prepare("INSERT INTO users (chat_id, name, status, created) VALUES (?, 'x', ?, ?)").bind(c, s, t)));
   await env.DB.prepare("INSERT INTO follows (chat_id, fotmob, name) VALUES ('44', 8633, 'Real Madrid')").run();
-  const { pruneIdle } = await import("../src/signup.js");
+  const { pruneIdle } = await import("../src/signup.ts");
   assert.equal(await pruneIdle(env, now), 2);
   assert.equal(await status("42"), null); // joined 4 days ago, no team
   assert.equal(await status("43"), "active"); // still has time
@@ -114,7 +114,7 @@ test("usage is counted per day", async () => {
 test("the sign-up mode chosen on the admin page survives the weekly clean-up", async () => {
   await setSignupMode(env, "closed");
   await _test.clearOld(env, Date.now() + 30 * 86400e3);
-  const { signupMode } = await import("../src/signup.js");
+  const { signupMode } = await import("../src/signup.ts");
   assert.equal(await signupMode(env), "closed");
 });
 

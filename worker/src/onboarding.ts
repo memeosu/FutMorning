@@ -1,15 +1,16 @@
 // Onboarding in the chat: a team, then the time zone, and done. The Mini App does the same in two taps.
 
-import { HIGHLIGHTS, followTeam, setTimezone, tzSet } from "./commands.js";
+import type { Button, CallbackQuery, Env, FoundTeam, User, View } from "./types.ts";
+import { HIGHLIGHTS, followTeam, setTimezone, tzSet } from "./commands.ts";
 import { getFollows } from "./db.ts";
 import { searchTeams } from "./primary.ts";
 import { appButton, send, tg } from "./telegram.ts";
-import { chunk, esc, findTimezone, fmtTime, validTz } from "./util.ts";
+import { chunk, errorText, esc, findTimezone, fmtTime, validTz } from "./util.ts";
 
 // New users choose teams and time zone with buttons (callback data "ob:<step>[:arg][:s]").
 // ":s" marks a single choice (/follow or /timezone without text): confirm and stop, no further steps.
 // users.onboard holds the step waiting for typed text ("team", "tz", with ":s" for a single choice).
-export const POPULAR = [
+export const POPULAR: [label: string, id: number, name: string, league: string][] = [
   ["Real Madrid", 8633, "Real Madrid", "LaLiga"], ["Barcelona", 8634, "Barcelona", "LaLiga"],
   ["Arsenal", 9825, "Arsenal", "Premier League"], ["Liverpool", 8650, "Liverpool", "Premier League"],
   ["Man City", 8456, "Manchester City", "Premier League"], ["Man Utd", 10260, "Manchester United", "Premier League"],
@@ -18,40 +19,40 @@ export const POPULAR = [
   ["Juventus", 9885, "Juventus", "Serie A"], ["Dortmund", 9789, "Borussia Dortmund", "Bundesliga"],
 ];
 
-export const ZONES = [
+export const ZONES: [city: string, tz: string][] = [
   ["Singapore", "Asia/Singapore"], ["London", "Europe/London"], ["New York", "America/New_York"], ["Los Angeles", "America/Los_Angeles"],
   ["Sydney", "Australia/Sydney"], ["Kuala Lumpur", "Asia/Kuala_Lumpur"], ["Madrid", "Europe/Madrid"], ["Dubai", "Asia/Dubai"],
 ];
 
-export const setOnboard = (env, user, value) => {
+export const setOnboard = (env: Env, user: User, value: string | null) => {
   user.onboard = value;
   return env.DB.prepare("UPDATE users SET onboard = ? WHERE chat_id = ?").bind(value, user.chat_id).run();
 };
 
-export async function editStep(env, user, messageId, view) {
+export async function editStep(env: Env, user: User, messageId: number, view: View) {
   await tg(env, "editMessageText", { chat_id: user.chat_id, message_id: messageId, text: view.text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: view.reply_markup })
-    .catch((e) => { if (!/not modified/i.test(e.message)) throw e; });
+    .catch((e) => { if (!/not modified/i.test(errorText(e))) throw e; });
 }
 
 export const WELCOME = "👋 <b>Welcome to FutMorning!</b>\nMatch reports for your teams, waiting here when you wake up.\n\n";
 
-export const startOnboarding = async (env, user, greeting = "") => {
+export const startOnboarding = async (env: Env, user: User, greeting = "") => {
   const v = await teamStep(env, user, false, greeting);
   return send(env, user.chat_id, v.text, { reply_markup: v.reply_markup });
 };
 
-export async function teamStep(env, user, solo = false, greeting = "") {
+export async function teamStep(env: Env, user: User, solo = false, greeting = "") {
   const mine = new Set((await getFollows(env, user.chat_id)).map((t) => t.teamId));
   const s = solo ? ":s" : "";
-  const rows = chunk(POPULAR.map(([label, id]) => ({ text: (mine.has(id) ? "✓ " : "") + label, callback_data: `ob:t:${id}${s}` })), 2);
+  const rows: Button[][] = chunk(POPULAR.map(([label, id]) => ({ text: (mine.has(id) ? "✓ " : "") + label, callback_data: `ob:t:${id}${s}` })), 2);
   rows.push([{ text: "🔎 Another team", callback_data: `ob:find${s}` }]);
-  if (!solo && appButton(env)) rows.unshift(appButton(env, "📱 Set up in the app (2 taps)"));
+  if (!solo && appButton(env)) rows.unshift(appButton(env, "📱 Set up in the app (2 taps)")!);
   return { text: `${greeting}⚽ Which team do you follow?${solo ? "" : " Tap one below."}`, reply_markup: { inline_keyboard: rows } };
 }
 
-export function tzStep(user, solo = true) {
+export function tzStep(user: User, solo = true) {
   const now = new Date(), s = solo ? ":s" : "";
-  const rows = chunk(ZONES.map(([city, tz]) => ({
+  const rows: Button[][] = chunk(ZONES.map(([city, tz]) => ({
     text: `${tz === user.tz ? "✓ " : ""}${city} · ${fmtTime(now, tz)}`, callback_data: `ob:tz:${tz}${s}`,
   })), 2);
   rows.push([{ text: "🔎 Other city", callback_data: `ob:tzfind${s}` }]);
@@ -59,7 +60,7 @@ export function tzStep(user, solo = true) {
   return { text: `🕐 ${solo ? "Where are you?" : "Last step: where are you?"} Kickoff times are shown in your time.${here}`, reply_markup: { inline_keyboard: rows } };
 }
 
-export async function doneStep(env, user) {
+export async function doneStep(env: Env, user: User) {
   const teams = (await getFollows(env, user.chat_id)).map((t) => esc(t.name));
   const text = [
     "🎉 <b>You're all set!</b>",
@@ -80,7 +81,7 @@ export async function doneStep(env, user) {
   return { text };
 }
 
-export const afterFollow = (text, solo) => ({
+export const afterFollow = (text: string, solo: boolean): View => ({
   text,
   reply_markup: solo ? undefined : { inline_keyboard: [[
     { text: "➕ Add another team", callback_data: "ob:more" },
@@ -88,15 +89,16 @@ export const afterFollow = (text, solo) => ({
   ]] },
 });
 
-export async function onboardAction(env, user, [step, arg, flag], q) {
+export async function onboardAction(env: Env, user: User, [step = "", arg = "", flag]: string[], q: CallbackQuery) {
   const messageId = q.message.message_id;
   const solo = (step === "t" || step === "tz" ? flag : arg) === "s";
   const s = solo ? ":s" : "";
-  const edit = (v) => editStep(env, user, messageId, v);
+  const edit = (v: View) => editStep(env, user, messageId, v);
   if (step === "t") {
     const id = Number(arg);
-    let found = POPULAR.find((p) => p[1] === id);
-    if (found) found = { id, name: found[2], leagueName: found[3] };
+    const popular = POPULAR.find((p) => p[1] === id);
+    let found: Pick<FoundTeam, "id" | "name" | "leagueName">;
+    if (popular) found = { id, name: popular[2], leagueName: popular[3] };
     else { // candidate from a typed search: the button text is "Name · League"
       const label = (q.message.reply_markup?.inline_keyboard || []).flat().find((b) => b.callback_data === q.data)?.text;
       const [name, leagueName] = (label || "").split(" · ");
@@ -138,11 +140,11 @@ export async function onboardAction(env, user, [step, arg, flag], q) {
 export const tzDone = tzSet;
 
 // Plain text while a step is waiting for it.
-export async function onboardText(env, user, text) {
-  const [step, flag] = user.onboard.split(":");
+export async function onboardText(env: Env, user: User, text: string) {
+  const [step, flag] = (user.onboard ?? "").split(":");
   const solo = flag === "s", s = solo ? ":s" : "";
   const term = text.slice(0, 60);
-  const back = (cb) => [[{ text: "↩️ Back", callback_data: cb }]];
+  const back = (cb: string): Button[][] => [[{ text: "↩️ Back", callback_data: cb }]];
   if (step === "team") {
     const found = await searchTeams(term, 3);
     if (!found.length) {

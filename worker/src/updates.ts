@@ -1,17 +1,18 @@
 // Each Telegram update: commands, button presses and typed answers.
 
-import { adminLink } from "./admin.js";
-import { cmdFollow, cmdLast, cmdNext, cmdReport, cmdTable, cmdTeams, cmdTimezone, cmdUnfollow, cmdUsers, cmdWindow, decide, pickAction } from "./commands.js";
+import type { Env, Update, User } from "./types.ts";
+import { adminLink } from "./admin.ts";
+import { cmdFollow, cmdLast, cmdNext, cmdReport, cmdTable, cmdTeams, cmdTimezone, cmdUnfollow, cmdUsers, cmdWindow, decide, pickAction } from "./commands.ts";
 import { ensureOwner, getFollows, getUser, isOwner } from "./db.ts";
-import { onboardAction, onboardText, startOnboarding } from "./onboarding.js";
+import { onboardAction, onboardText, startOnboarding } from "./onboarding.ts";
 import { showTable } from "./pictures.ts";
 import { startReport } from "./runs.ts";
-import { CLEAR_CONFIRM, clearAction, cmdSettings, settingsAction } from "./settings.js";
-import { cleanSource, join, overLimit } from "./signup.js";
+import { CLEAR_CONFIRM, clearAction, cmdSettings, settingsAction } from "./settings.ts";
+import { cleanSource, join, overLimit } from "./signup.ts";
 import { remember, send, tg } from "./telegram.ts";
-import { esc } from "./util.ts";
+import { errorText, esc } from "./util.ts";
 
-export function help(u) {
+export function help(u: User) {
   return [
     "<b>Commands</b>",
     "/settings: your teams, their order and an optional time window, with buttons",
@@ -33,7 +34,7 @@ export function help(u) {
   ].join("\n");
 }
 
-export async function handleUpdate(update, env) {
+export async function handleUpdate(update: Update, env: Env) {
   const chat = String(update.message?.chat?.id ?? update.callback_query?.message?.chat?.id ?? "");
   if (!chat || (update.message && update.message.chat.type !== "private")) return; // private chats only
   if (isOwner(env, chat)) await ensureOwner(env);
@@ -48,7 +49,8 @@ export async function handleUpdate(update, env) {
 
   if (update.callback_query) {
     const q = update.callback_query;
-    const [action, arg] = (q.data || "").split(":");
+    const data = q.data || "";
+    const [action = "", arg = ""] = data.split(":");
     let note = "";
     try {
       if (["approve", "decline", "remove", "ban"].includes(action) && isOwner(env, chat)) {
@@ -56,22 +58,22 @@ export async function handleUpdate(update, env) {
       } else if (action === "report" && active) {
         note = (await startReport(env, user, arg)).note;
       } else if (action === "tbl" && active) {
-        await showTable(env, user, Number(arg), q.message.message_id, (q.data.split(":")[2] || "").split(".").filter(Boolean).map(Number));
+        await showTable(env, user, Number(arg), q.message.message_id, (data.split(":")[2] || "").split(".").filter(Boolean).map(Number));
       } else if (action === "st" && active) {
-        note = await settingsAction(env, user, q.data.split(":").slice(1), q.message.message_id);
+        note = await settingsAction(env, user, data.split(":").slice(1), q.message.message_id);
       } else if (action === "ob" && active) {
-        note = await onboardAction(env, user, q.data.split(":").slice(1), q);
+        note = await onboardAction(env, user, data.split(":").slice(1), q);
       } else if (action === "clr" && active) {
         note = await clearAction(env, user, arg, q.message.message_id);
       } else if (action === "pick" && active) {
         await tg(env, "deleteMessages", { chat_id: chat, message_ids: [q.message.message_id] }).catch(() => {});
-        await pickAction(env, user, q.data.split(":").slice(1));
+        await pickAction(env, user, data.split(":").slice(1));
       } else if (action === "go" && active) {
-        const go = { next: () => cmdNext(env, user, ""), table: () => cmdTable(env, user, ""), report: () => cmdReport(env, user, "") }[arg];
+        const go = ({ next: () => cmdNext(env, user, ""), table: () => cmdTable(env, user, ""), report: () => cmdReport(env, user, "") } as Record<string, () => Promise<unknown>>)[arg];
         if (go) await go();
       }
     } catch (e) {
-      note = `Failed: ${e.message}`.slice(0, 190);
+      note = `Failed: ${errorText(e)}`.slice(0, 190);
     }
     await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: note || undefined }).catch(() => {});
     return;
@@ -81,8 +83,8 @@ export async function handleUpdate(update, env) {
   if (!msg?.text) return;
   if (user) await remember(env, chat, msg.message_id);
   const m = msg.text.trim().match(/^\/(\w+)(?:@\w+)?\s*(.*)$/s);
-  const cmd = m ? m[1].toLowerCase() : "";
-  const arg = m ? m[2].trim() : "";
+  const cmd = m ? m[1]!.toLowerCase() : "";
+  const arg = m ? m[2]!.trim() : "";
 
   if (!active) {
     if (cmd === "start") return join(env, chat, msg.from, Date.now(), { source: cleanSource(arg) });
@@ -91,7 +93,7 @@ export async function handleUpdate(update, env) {
     return tg(env, "sendMessage", { chat_id: chat, text: "Send /start to ask for access." });
   }
   if (!m) {
-    if (user.onboard) return onboardText(env, user, msg.text.trim()).catch((e) => send(env, chat, `⚠️ ${esc(e.message)}`));
+    if (user.onboard) return onboardText(env, user, msg.text.trim()).catch((e) => send(env, chat, `⚠️ ${esc(errorText(e))}`));
     return send(env, chat, "Send /help to see the commands.");
   }
   if (user.onboard) { // a command ends any step waiting for text
@@ -124,7 +126,7 @@ export async function handleUpdate(update, env) {
     await tg(env, "sendChatAction", { chat_id: chat, action: "typing" });
     await handler();
   } catch (e) {
-    console.log(cmd, "failed", e.stack || e);
-    await send(env, chat, `⚠️ /${cmd} failed: ${esc(e.message)}`);
+    console.log(cmd, "failed", e instanceof Error ? e.stack : e);
+    await send(env, chat, `⚠️ /${cmd} failed: ${esc(errorText(e))}`);
   }
 }

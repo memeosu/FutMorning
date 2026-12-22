@@ -168,3 +168,46 @@ export interface FoundTeam {
   type: string;
   leagueName?: string;
 }
+
+// ------------------------------------------------------------------ Telegram ----
+
+export interface TgUser {
+  id: number;
+  is_bot?: boolean;
+  first_name?: string;
+  last_name?: string;
+  username?: string;
+}
+
+export interface Button {
+  text: string;
+  callback_data?: string;
+  url?: string;
+  web_app?: { url: string };
+}
+
+// A message's text and buttons, for sending or for editing in place.
+export interface View {
+  text: string;
+  reply_markup?: { inline_keyboard: Button[][] };
+}
+
+export interface TgMessage {
+  message_id: number;
+  chat: { id: number; type?: string };
+  from?: TgUser;
+  text?: string;
+  reply_markup?: { inline_keyboard: Button[][] };
+}
+
+export interface CallbackQuery {
+  id: string;
+  from?: TgUser;
+  message: TgMessage;
+  data?: string;
+}
+
+export interface Update {
+  message?: TgMessage;
+  callback_query?: CallbackQuery;
+}

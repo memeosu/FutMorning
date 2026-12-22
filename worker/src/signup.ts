@@ -9,8 +9,9 @@
 // MAX_PER_MINUTE messages or button presses a minute, and accounts that never pick a team
 // are removed after IDLE_DAYS, so drive-by sign-ups don't hold places.
 
+import type { Env, TgUser, User } from "./types.ts";
 import { countUsers, getUser, isOwner, limits } from "./db.ts";
-import { WELCOME, startOnboarding } from "./onboarding.js";
+import { WELCOME, startOnboarding } from "./onboarding.ts";
 import { send, tg } from "./telegram.ts";
 import { tally, usedToday } from "./usage.ts";
 import { esc } from "./util.ts";
@@ -18,33 +19,33 @@ import { esc } from "./util.ts";
 export const MODES = ["open", "approval", "closed"];
 export const IDLE_DAYS = 3;
 
-export async function signupMode(env) {
-  const row = await env.DB.prepare("SELECT value FROM state WHERE key = '_signup'").first("value");
-  const mode = row ? JSON.parse(row).mode : env.SIGNUP;
-  return MODES.includes(mode) ? mode : "approval";
+export async function signupMode(env: Env) {
+  const row = await env.DB.prepare("SELECT value FROM state WHERE key = '_signup'").first<string>("value");
+  const mode: string | undefined = row ? JSON.parse(row).mode : env.SIGNUP;
+  return mode && MODES.includes(mode) ? mode : "approval";
 }
 
-export async function setSignupMode(env, mode) {
+export async function setSignupMode(env: Env, mode: string) {
   if (!MODES.includes(mode)) throw new Error(`sign-up mode must be one of ${MODES.join(", ")}`);
   // a far-future time keeps the row out of the weekly state clean-up
   await env.DB.prepare("INSERT OR REPLACE INTO state (key, value, t) VALUES ('_signup', ?, ?)").bind(JSON.stringify({ mode }), Date.now() + 3650 * 86400e3).run();
 }
 
 // The tag in an invite link (t.me/<bot>?start=github): letters, digits, - and _ only. Anything else is ignored.
-export function cleanSource(arg) {
+export function cleanSource(arg: unknown) {
   const s = String(arg || "").trim().toLowerCase();
   return /^[a-z0-9_-]{1,32}$/.test(s) ? s : null;
 }
 
-export function displayName(from) {
+export function displayName(from: TgUser | undefined) {
   const n = [from?.first_name, from?.last_name].filter(Boolean).join(" ") || "Someone";
   return from?.username ? `${n} (@${from.username})` : n;
 }
 
-const ownerButtons = (rows) => ({ reply_markup: { inline_keyboard: [rows.map(([text, data]) => ({ text, callback_data: data }))] } });
+const ownerButtons = (rows: [text: string, data: string][]) => ({ reply_markup: { inline_keyboard: [rows.map(([text, data]) => ({ text, callback_data: data }))] } });
 
 // quiet: the Mini App is doing the set-up, so no onboarding message in the chat
-export async function join(env, chat, from, now = Date.now(), { quiet = false, source = null } = {}) {
+export async function join(env: Env, chat: string, from: TgUser | undefined, now = Date.now(), { quiet = false, source = null }: { quiet?: boolean; source?: string | null } = {}) {
   if (from?.is_bot) return;
   const user = await getUser(env, chat);
   if (user?.status === "banned") return;
@@ -65,7 +66,7 @@ export async function join(env, chat, from, now = Date.now(), { quiet = false, s
   const used = await countUsers(env);
   if (open) {
     tally("signups");
-    if (!quiet) await startOnboarding(env, { ...(await getUser(env, chat)) }, WELCOME);
+    if (!quiet) await startOnboarding(env, { ...(await getUser(env, chat))! }, WELCOME);
     await send(env, env.TELEGRAM_CHAT_ID, `🆕 <b>${esc(name)}</b> joined${via} (${used}/${lim.users} places).`,
       ownerButtons([["🗑 Remove", `remove:${chat}`], ["🚫 Ban", `ban:${chat}`]]));
     return;
@@ -78,7 +79,7 @@ export async function join(env, chat, from, now = Date.now(), { quiet = false, s
 
 // approve / decline / remove / ban / unban, from the owner's buttons or the admin page.
 // Returns what happened, for the owner.
-export async function applyDecision(env, action, chat) {
+export async function applyDecision(env: Env, action: string, chat: string) {
   const user = await getUser(env, chat);
   if (!user) return "That person is gone.";
   if (isOwner(env, chat)) return "That's you.";
@@ -113,13 +114,13 @@ export async function applyDecision(env, action, chat) {
 
 // Counts this chat's messages and button presses in the current minute. True if over the
 // limit: the update is dropped, and the first time they cross it they're told.
-export async function overLimit(env, chat, isButton, now = Date.now()) {
+export async function overLimit(env: Env, chat: string, isButton: boolean, now = Date.now()) {
   if (isOwner(env, chat)) return false;
   const minute = Math.floor(now / 60e3);
   const n = await env.DB.prepare(
     "INSERT INTO rate (chat_id, minute, n) VALUES (?, ?, 1) ON CONFLICT (chat_id) DO UPDATE SET " +
     "n = CASE WHEN rate.minute = excluded.minute THEN rate.n + 1 ELSE 1 END, minute = excluded.minute RETURNING n",
-  ).bind(String(chat), minute).first("n");
+  ).bind(String(chat), minute).first<number>("n") ?? 0;
   const max = limits(env).perMinute;
   if (n <= max) return false;
   if (n === max + 1 && !isButton) {
@@ -130,12 +131,12 @@ export async function overLimit(env, chat, isButton, now = Date.now()) {
 
 // Hourly: people who joined but never picked a team, and requests nobody answered,
 // give their places back.
-export async function pruneIdle(env, now = Date.now()) {
+export async function pruneIdle(env: Env, now = Date.now()) {
   const idle = now - IDLE_DAYS * 86400e3;
   const { results } = await env.DB.prepare(
     "SELECT chat_id, status FROM users WHERE ((status = 'active' AND created < ?) OR (status = 'pending' AND created < ?)) " +
     "AND chat_id NOT IN (SELECT chat_id FROM follows)",
-  ).bind(idle, now - 14 * 86400e3).all();
+  ).bind(idle, now - 14 * 86400e3).all<Pick<User, "chat_id" | "status">>();
   const gone = results.filter((u) => !isOwner(env, u.chat_id));
   for (const u of gone) {
     await env.DB.prepare("DELETE FROM users WHERE chat_id = ?").bind(u.chat_id).run();

@@ -4,14 +4,40 @@
 // 10 minutes. Opening it signs that browser in for 7 days (an HttpOnly cookie). Changes are
 // form posts, accepted only from this page (same-origin check plus a SameSite=Strict cookie).
 
+import type { Env, FollowRow, User } from "./types.ts";
 import { isOwner, limits } from "./db.ts";
 import { UA } from "./primary.ts";
 import { dispatchRun, gh } from "./runs.ts";
-import { MODES, applyDecision, setSignupMode, signupMode } from "./signup.js";
+import { MODES, applyDecision, setSignupMode, signupMode } from "./signup.ts";
 import { send } from "./telegram.ts";
 import { QUOTAS, today, usageDays } from "./usage.ts";
-import { esc } from "./util.ts";
-import { checkInitData } from "./miniapp.js";
+import { errorText, esc } from "./util.ts";
+import { checkInitData } from "./miniapp.ts";
+
+interface DeliveryRow {
+  match_key: string;
+  chat_id: string;
+  kind: string;
+  item: string;
+  status: string;
+  attempts: number;
+  error: string | null;
+  t: number;
+}
+
+interface RateLimit {
+  limit: number;
+  remaining: number;
+  reset: number;
+}
+
+interface WorkflowRun {
+  created_at: string;
+  event: string;
+  status: string;
+  conclusion: string | null;
+  html_url: string;
+}
 
 const COOKIE = "fm_admin";
 export const LOGIN_TTL = 10 * 60e3;
@@ -22,7 +48,7 @@ function randomId() {
 }
 
 // /admin in the owner's chat: a one-time sign-in link (a button, so Telegram never previews it)
-export async function adminLink(env, now = Date.now()) {
+export async function adminLink(env: Env, now = Date.now()) {
   const token = randomId();
   await env.DB.prepare("INSERT INTO admin_sessions (id, kind, expires) VALUES (?, 'login', ?)").bind(token, now + LOGIN_TTL).run();
   await send(env, env.TELEGRAM_CHAT_ID, "🔐 <b>Admin page</b>\nThe button works once, for 10 minutes. That browser then stays signed in for 7 days.", {
@@ -31,16 +57,16 @@ export async function adminLink(env, now = Date.now()) {
   return token;
 }
 
-async function signedIn(request, env, now) {
+async function signedIn(request: Request, env: Env, now: number) {
   const id = (request.headers.get("cookie") || "").match(new RegExp(`(?:^|;\\s*)${COOKIE}=([0-9a-f]{64})`))?.[1];
   if (!id) return null;
-  const ok = await env.DB.prepare("SELECT id FROM admin_sessions WHERE id = ? AND kind = 'session' AND expires > ?").bind(id, now).first("id");
+  const ok = await env.DB.prepare("SELECT id FROM admin_sessions WHERE id = ? AND kind = 'session' AND expires > ?").bind(id, now).first<string>("id");
   return ok ? id : null;
 }
 
 // The page sends no referrer, so browsers put "Origin: null" on its own form posts: for that
 // (and no Origin at all) the browser's Sec-Fetch-Site says whether the post came from this site.
-const sameOrigin = (request, url) => {
+const sameOrigin = (request: Request, url: URL) => {
   const origin = request.headers.get("origin");
   return origin && origin !== "null" ? origin === url.origin : request.headers.get("sec-fetch-site") === "same-origin";
 };
@@ -53,13 +79,13 @@ const HEADERS = {
   "x-content-type-options": "nosniff",
   "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
-const html = (body, status = 200, extra = {}) => new Response(body, { status, headers: { ...HEADERS, ...extra } });
-const redirect = (to, extra = {}) => new Response(null, { status: 303, headers: { location: to, "cache-control": "no-store", ...extra } });
+const html = (body: string, status = 200, extra: Record<string, string> = {}) => new Response(body, { status, headers: { ...HEADERS, ...extra } });
+const redirect = (to: string, extra: Record<string, string> = {}) => new Response(null, { status: 303, headers: { location: to, "cache-control": "no-store", ...extra } });
 
-export async function adminRequest(request, env, url, now = Date.now()) {
+export async function adminRequest(request: Request, env: Env, url: URL, now = Date.now()) {
   if (url.pathname === "/admin/login" && request.method === "GET") {
     const t = url.searchParams.get("t") || "";
-    const ok = /^[0-9a-f]{64}$/.test(t) && (await env.DB.prepare("DELETE FROM admin_sessions WHERE id = ? AND kind = 'login' AND expires > ? RETURNING id").bind(t, now).first("id"));
+    const ok = /^[0-9a-f]{64}$/.test(t) && (await env.DB.prepare("DELETE FROM admin_sessions WHERE id = ? AND kind = 'login' AND expires > ? RETURNING id").bind(t, now).first<string>("id"));
     if (!ok) return html(page("Link expired", `<p class="empty">This link has been used or has expired. Send <b>/admin</b> to the bot for a new one.</p>`), 403);
     return startSession(env, now);
   }
@@ -80,11 +106,11 @@ export async function adminRequest(request, env, url, now = Date.now()) {
       await env.DB.prepare("DELETE FROM admin_sessions WHERE id = ?").bind(session).run();
       return redirect("/admin", { "set-cookie": `${COOKIE}=; Path=/admin; Max-Age=0; HttpOnly; Secure; SameSite=Strict` });
     }
-    let note;
+    let note: string;
     try {
       note = await adminAction(env, await request.formData(), now);
     } catch (e) {
-      note = `⚠️ ${esc(e.message)}`;
+      note = `⚠️ ${esc(errorText(e))}`;
     }
     return redirect(`/admin?note=${encodeURIComponent(note.replace(/<[^>]+>/g, ""))}`);
   }
@@ -92,18 +118,18 @@ export async function adminRequest(request, env, url, now = Date.now()) {
   return html(page("FutMorning admin", render(await adminData(env, now), env, url.searchParams.get("note"))));
 }
 
-async function startSession(env, now) {
+async function startSession(env: Env, now: number) {
   const id = randomId();
   await env.DB.prepare("INSERT INTO admin_sessions (id, kind, expires) VALUES (?, 'session', ?)").bind(id, now + SESSION_TTL).run();
   return redirect("/admin", { "set-cookie": `${COOKIE}=${id}; Path=/admin; Max-Age=${SESSION_TTL / 1000}; HttpOnly; Secure; SameSite=Strict` });
 }
 
-const DELIVERY_ACTIONS = {
+const DELIVERY_ACTIONS: Record<string, [to: string, from: string[]]> = {
   dismiss: ["dismissed", ["failed", "sending"]], // stop trying: counts as done
   retry: ["failed", ["sending", "dismissed"]],   // stuck or dismissed: the next run sends it
 };
 
-export async function adminAction(env, form, now = Date.now()) {
+export async function adminAction(env: Env, form: FormData, now = Date.now()) {
   const action = String(form.get("action") || "");
   if (["approve", "decline", "remove", "ban", "unban"].includes(action)) {
     return applyDecision(env, action, String(form.get("chat") || ""));
@@ -112,8 +138,9 @@ export async function adminAction(env, form, now = Date.now()) {
     await setSignupMode(env, String(form.get("mode")));
     return `Sign-up is now ${form.get("mode")}`;
   }
-  if (DELIVERY_ACTIONS[action]) {
-    const [to, from] = DELIVERY_ACTIONS[action];
+  const change = DELIVERY_ACTIONS[action];
+  if (change) {
+    const [to, from] = change;
     const r = await env.DB.prepare(`UPDATE deliveries SET status = ?, t = ? WHERE match_key = ? AND chat_id = ? AND kind = ? AND item = ? AND status IN (${from.map(() => "?").join(", ")})`)
       .bind(to, now, String(form.get("match")), String(form.get("chat")), String(form.get("kind")), String(form.get("item") || ""), ...from).run();
     return r.meta.changes ? (action === "dismiss" ? "Dismissed: it won't be tried again" : "It'll be sent by the next run") : "Nothing to change";
@@ -127,31 +154,31 @@ export async function adminAction(env, form, now = Date.now()) {
 
 export const STUCK = 30 * 60e3; // "sending" this long: the run died mid-send
 
-export async function adminData(env, now = Date.now()) {
+export async function adminData(env: Env, now = Date.now()) {
   const since = now - 3 * 86400e3;
   const [users, follows, counts, problems, queued, usage, mode, github, runs] = await Promise.all([
-    env.DB.prepare("SELECT * FROM users ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END, created").all().then((r) => r.results),
-    env.DB.prepare("SELECT chat_id, name FROM follows ORDER BY COALESCE(pos, rowid), rowid").all().then((r) => r.results),
-    env.DB.prepare("SELECT status, COUNT(*) AS n FROM deliveries WHERE kickoff >= ? GROUP BY status").bind(since).all().then((r) => Object.fromEntries(r.results.map((x) => [x.status, x.n]))),
-    env.DB.prepare("SELECT * FROM deliveries WHERE kickoff >= ? AND (status = 'failed' OR (status = 'sending' AND t < ?)) ORDER BY t DESC LIMIT 50").bind(since, now - STUCK).all().then((r) => r.results),
-    env.DB.prepare("SELECT COUNT(*) AS n, MIN(t) AS oldest FROM deliveries WHERE status = 'queued'").first(),
+    env.DB.prepare("SELECT * FROM users ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END, created").all<User>().then((r) => r.results),
+    env.DB.prepare("SELECT chat_id, name FROM follows ORDER BY COALESCE(pos, rowid), rowid").all<Pick<FollowRow, "chat_id" | "name">>().then((r) => r.results),
+    env.DB.prepare("SELECT status, COUNT(*) AS n FROM deliveries WHERE kickoff >= ? GROUP BY status").bind(since).all<{ status: string; n: number }>().then((r) => Object.fromEntries(r.results.map((x) => [x.status, x.n])) as Record<string, number>),
+    env.DB.prepare("SELECT * FROM deliveries WHERE kickoff >= ? AND (status = 'failed' OR (status = 'sending' AND t < ?)) ORDER BY t DESC LIMIT 50").bind(since, now - STUCK).all<DeliveryRow>().then((r) => r.results),
+    env.DB.prepare("SELECT COUNT(*) AS n, MIN(t) AS oldest FROM deliveries WHERE status = 'queued'").first<{ n: number; oldest: number | null }>(),
     usageDays(env, 7, now),
     signupMode(env),
     githubLimit(env),
-    gh(env, "/actions/workflows/football-report.yml/runs?per_page=5").then((r) => r.workflow_runs).catch((e) => ({ error: e.message })),
+    gh(env, "/actions/workflows/football-report.yml/runs?per_page=5").then((r): WorkflowRun[] => r.workflow_runs ?? []).catch((e) => ({ error: errorText(e) })),
   ]);
   return { now, users, follows, counts, problems, queued, usage, mode, github, runs, limits: limits(env) };
 }
 
-async function githubLimit(env) {
+async function githubLimit(env: Env): Promise<RateLimit | { error: string }> {
   try {
     const r = await fetch("https://api.github.com/rate_limit", {
       headers: { authorization: `Bearer ${env.GITHUB_TOKEN}`, accept: "application/vnd.github+json", "user-agent": UA },
     });
     if (!r.ok) return { error: `GitHub returned ${r.status}` };
-    return (await r.json()).resources.core;
+    return (await r.json<{ resources?: { core?: RateLimit } }>()).resources?.core ?? { error: "no rate limit in the answer" };
   } catch (e) {
-    return { error: e.message };
+    return { error: errorText(e) };
   }
 }
 
@@ -184,53 +211,53 @@ button:hover{border-color:var(--ink)}button.primary{background:var(--green);bord
 .muted{color:var(--muted)}.empty{color:var(--muted);padding:6px 0}a{color:var(--green)}
 `;
 
-function page(title, body) {
+function page(title: string, body: string) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${CSS}</style></head><body>${body}</body></html>`;
 }
 
-const attr = (s) => esc(s).replace(/"/g, "&quot;");
-const fmt = (ms, tz) => (ms ? new Intl.DateTimeFormat("en-GB", { timeZone: tz, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(ms)) : "never");
-const ago = (ms, now) => {
+const attr = (s: unknown) => esc(s).replace(/"/g, "&quot;");
+const fmt = (ms: number, tz: string) => (ms ? new Intl.DateTimeFormat("en-GB", { timeZone: tz, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(ms)) : "never");
+const ago = (ms: number | null, now: number) => {
   if (!ms) return "never";
   const m = Math.round((now - ms) / 60e3);
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
 };
-const pill = (s) => `<span class="pill ${attr(s)}">${esc(s)}</span>`;
-const btn = (fields, label, cls = "", confirm = "") => `<form class="inline" method="post" action="/admin">${Object.entries(fields)
+const pill = (s: string) => `<span class="pill ${attr(s)}">${esc(s)}</span>`;
+const btn = (fields: Record<string, string>, label: string, cls = "", confirm = "") => `<form class="inline" method="post" action="/admin">${Object.entries(fields)
   .map(([k, v]) => `<input type="hidden" name="${attr(k)}" value="${attr(v)}">`).join("")}<button class="${cls}"${confirm ? ` title="${attr(confirm)}"` : ""}>${label}</button></form>`;
-const matchLabel = (key) => key.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})-(\d+)$/, "$3/$2 $4:$5 · #$6");
+const matchLabel = (key: string) => key.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})-(\d+)$/, "$3/$2 $4:$5 · #$6");
 
-export function render(d, env, note) {
+export function render(d: Awaited<ReturnType<typeof adminData>>, env: Env, note: string | null) {
   const { now, users, follows, counts, problems, queued, usage, mode, github, runs, limits: lim } = d;
   const ownerTz = users.find((u) => isOwner(env, u.chat_id))?.tz || "UTC";
   const name = Object.fromEntries(users.map((u) => [u.chat_id, isOwner(env, u.chat_id) ? "you" : u.name]));
   const places = users.filter((u) => u.status === "active" || u.status === "pending").length;
   const waiting = users.filter((u) => u.status === "pending").length;
   const day = today(now);
-  const todayOf = (key) => usage.find((r) => r.day === day && r.key === key)?.n || 0;
-  const reportsToday = (u) => (u.reports_day === new Intl.DateTimeFormat("en-CA", { timeZone: u.tz }).format(new Date(now)) ? u.reports_count : 0);
+  const todayOf = (key: string) => usage.find((r) => r.day === day && r.key === key)?.n || 0;
+  const reportsToday = (u: User) => (u.reports_day === new Intl.DateTimeFormat("en-CA", { timeZone: u.tz }).format(new Date(now)) ? u.reports_count : 0);
   const stuck = problems.filter((p) => p.status === "sending").length, failed = problems.length - stuck;
 
-  const stats = [
+  const stats = ([
     [`${places}/${lim.users}`, "places used"],
     [waiting, "waiting for you", waiting > 0],
     [`${todayOf("signups")}/${lim.signupsPerDay}`, "open sign-ups today"],
     [queued?.n || 0, queued?.n ? `in the queue, oldest ${ago(queued.oldest, now)}` : "in the queue"],
     [counts.sent || 0, "sent, last 3 days"],
     [failed + stuck, "failed or stuck", failed + stuck > 0],
-  ].map(([v, l, bad]) => `<div class="stat${bad ? " bad" : ""}"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("");
+  ] as [number | string, string, boolean?][]).map(([v, l, bad]) => `<div class="stat${bad ? " bad" : ""}"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("");
 
-  const modeHint = { open: `Anyone can join with /start, up to ${lim.signupsPerDay} a day; after that they wait for you.`, approval: "Everyone who sends /start waits for your ✅.", closed: "Nobody new can join." };
+  const modeHint: Record<string, string> = { open: `Anyone can join with /start, up to ${lim.signupsPerDay} a day; after that they wait for you.`, approval: "Everyone who sends /start waits for your ✅.", closed: "Nobody new can join." };
   const signup = `<section><h2>Sign-up</h2><p class="hint">${esc(modeHint[mode])} Always: at most ${lim.users} people, ${lim.perMinute} messages a minute each, and anyone who hasn't picked a team after 3 days is removed.</p>
-    <div class="modes">${MODES.map((m) => btn({ action: "signup", mode: m }, m[0].toUpperCase() + m.slice(1), m === mode ? "on" : "")).join("")}</div></section>`;
+    <div class="modes">${MODES.map((m) => btn({ action: "signup", mode: m }, m.charAt(0).toUpperCase() + m.slice(1), m === mode ? "on" : "")).join("")}</div></section>`;
 
   const userRows = users.map((u) => {
     const teams = follows.filter((f) => f.chat_id === u.chat_id).map((f) => f.name).join(", ");
     const owner = isOwner(env, u.chat_id);
-    const actions = owner ? `<span class="muted">owner</span>` : {
+    const actions = owner ? `<span class="muted">owner</span>` : ({
       pending: btn({ action: "approve", chat: u.chat_id }, "✅ Approve", "primary") + btn({ action: "decline", chat: u.chat_id }, "Decline") + btn({ action: "ban", chat: u.chat_id }, "Ban", "danger"),
       active: btn({ action: "remove", chat: u.chat_id }, "Remove") + btn({ action: "ban", chat: u.chat_id }, "Ban", "danger"),
-    }[u.status] || btn({ action: "unban", chat: u.chat_id }, "Let them ask again");
+    } as Record<string, string>)[u.status] || btn({ action: "unban", chat: u.chat_id }, "Let them ask again");
     return `<tr><td><b>${esc(owner ? `${u.name} (you)` : u.name)}</b><br><span class="muted">${esc(u.chat_id)}</span></td><td>${pill(u.status)}</td><td>${u.source ? esc(u.source) : '<span class="muted">—</span>'}</td>
       <td class="wrap">${esc(teams) || '<span class="muted">none yet</span>'}</td><td>${esc(u.tz)}<br><span class="muted">${u.window_on ? `${esc(u.window_start)}–${esc(u.window_end)}` : "every match"}</span></td>
       <td>${esc(fmt(u.created, ownerTz))}</td><td>${esc(ago(u.last_seen, now))}</td><td>${esc(reportsToday(u))}/${owner ? "∞" : lim.reports}</td><td class="act"><div>${actions}</div></td></tr>`;
@@ -252,22 +279,22 @@ export function render(d, env, note) {
 
   const days = [...Array(7)].map((_, i) => today(now - (6 - i) * 86400e3));
   const quotaRows = QUOTAS.map((q) => {
-    const limit = q.limit === "MAX_SIGNUPS_DAY" ? lim.signupsPerDay : q.limit;
+    const limit = q.limit === "MAX_SIGNUPS_DAY" ? lim.signupsPerDay : (q.limit as number | null);
     const n = todayOf(q.key), series = days.map((dd) => usage.find((r) => r.day === dd && r.key === q.key)?.n || 0);
     const top = Math.max(1, ...series), pct = limit ? Math.min(100, Math.round((100 * n) / limit)) : 0;
     return `<tr><td><b>${esc(q.name)}</b>${q.note ? `<br><span class="muted">${esc(q.note)}</span>` : ""}</td><td>${esc(n.toLocaleString("en"))}${limit ? ` <span class="muted">/ ${esc(limit.toLocaleString("en"))}</span>` : ""}</td>
       <td>${limit ? `<div class="bar"><i class="${pct >= 80 ? "hot" : ""}" style="width:${pct}%"></i></div>` : '<span class="muted">no limit</span>'}</td>
       <td><div class="spark" title="${attr(series.join(", "))}">${series.map((v) => `<i style="height:${Math.round((100 * v) / top)}%"></i>`).join("")}</div></td></tr>`;
   }).join("");
-  const ghLine = github?.error ? `<span class="muted">GitHub: ${esc(github.error)}</span>`
+  const ghLine = "error" in github ? `<span class="muted">GitHub: ${esc(github.error)}</span>`
     : `GitHub API: <b>${esc(github.remaining)}</b> of ${esc(github.limit)} requests left this hour (resets ${esc(fmt(github.reset * 1000, ownerTz))})`;
   const quotas = `<section><h2>Quotas</h2><p class="hint">Today (UTC) and the last 7 days. Free limits are per day.</p>
     <div class="scroll"><table><tr><th>What</th><th>Today</th><th></th><th>7 days</th></tr>${quotaRows}</table></div><p class="hint" style="margin-top:12px">${ghLine}</p></section>`;
 
   const runRows = Array.isArray(runs) ? runs.map((r) => `<tr><td>${esc(fmt(Date.parse(r.created_at), ownerTz))}</td><td>${esc(r.event)}</td>
-    <td>${pill(r.status === "completed" ? r.conclusion : r.status)}</td><td><a href="${attr(r.html_url)}" rel="noreferrer">log</a></td></tr>`).join("") : "";
+    <td>${pill(r.status === "completed" ? r.conclusion ?? "" : r.status)}</td><td><a href="${attr(r.html_url)}" rel="noreferrer">log</a></td></tr>`).join("") : "";
   const runsSection = `<section><h2>Report runs</h2><p class="hint">The GitHub runs that draw and send the reports.</p>
-    ${runRows ? `<div class="scroll"><table><tr><th>Started</th><th>By</th><th>Result</th><th></th></tr>${runRows}</table></div>` : `<p class="empty">${esc(runs?.error || "No runs yet.")}</p>`}
+    ${runRows ? `<div class="scroll"><table><tr><th>Started</th><th>By</th><th>Result</th><th></th></tr>${runRows}</table></div>` : `<p class="empty">${esc("error" in runs ? runs.error : "No runs yet.")}</p>`}
     <p style="margin-top:12px">${btn({ action: "run" }, "Start a run now", "primary")} <span class="muted">sends whatever is due; nothing is sent twice</span></p></section>`;
 
   const where = env.DEPLOY_ENV === "staging" ? " · staging" : "";

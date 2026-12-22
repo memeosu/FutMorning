@@ -11,7 +11,7 @@
 // transparency makes the frosted surfaces solid.
 // (No backticks in the client code: it lives in a String.raw template.)
 
-export { MOTION_JS } from "./vendor/motion.js";
+export { MOTION_JS } from "./vendor/motion.ts";
 
 export const APP_CSP = "default-src 'none'; script-src 'self' https://telegram.org; style-src 'unsafe-inline'; " +
   "img-src https://images.fotmob.com data:; connect-src 'self'; form-action 'self'; base-uri 'none'";

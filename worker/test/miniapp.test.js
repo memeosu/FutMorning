@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { beforeEach, test } from "node:test";
 import worker, { _test } from "../src/index.ts";
-import { checkInitData } from "../src/miniapp.js";
-import { APP_JS, MOTION_JS } from "../src/miniapp-page.js";
-import { setSignupMode } from "../src/signup.js";
+import { checkInitData } from "../src/miniapp.ts";
+import { APP_JS, MOTION_JS } from "../src/miniapp-page.ts";
+import { setSignupMode } from "../src/signup.ts";
 import { OWNER, fakeFetch, makeCtx, makeEnv } from "./helpers.js";
 
 let env, net;

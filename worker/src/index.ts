@@ -16,17 +16,17 @@
 //          optional: MCP_API_KEY (/mcp)
 // Vars:    GITHUB_REPO, MAX_USERS, MAX_TEAMS, MAX_REPORTS, SIGNUP, MAX_SIGNUPS_DAY, MAX_PER_MINUTE
 // Public:  /status (metrics.ts). With a key: /mcp (mcp.ts)
-// Admin:   /admin (sign in with the /admin command; see admin.js)
+// Admin:   /admin (sign in with the /admin command; see admin.ts)
 // The GitHub token only needs Actions read/write: it starts the workflow.
 // D1:      DB
 // Queues:  DELIVERIES (and its dead-letter queue)
 
-import type { DeliveryJob, Env } from "./types.ts";
-import { adminRequest } from "./admin.js";
-import { appApi } from "./miniapp.js";
-import { APP_CSP, APP_HTML, APP_JS, MOTION_JS } from "./miniapp-page.js";
+import type { DeliveryJob, Env, Update } from "./types.ts";
+import { adminRequest } from "./admin.ts";
+import { appApi } from "./miniapp.ts";
+import { APP_CSP, APP_HTML, APP_JS, MOTION_JS } from "./miniapp-page.ts";
 import { alertOwner } from "./alerts.ts";
-import { cmdLast, cmdNext, cmdReport, cmdTable, pickAction } from "./commands.js";
+import { cmdLast, cmdNext, cmdReport, cmdTable, pickAction } from "./commands.ts";
 import { botApi } from "./api.ts";
 import { mcpRequest } from "./mcp.ts";
 import { reliability } from "./metrics.ts";
@@ -38,8 +38,8 @@ import { primaryMatch, primaryTeam, jsonAt, searchTeam } from "./primary.ts";
 import { expectedPictures, leagueTables, nextSig, tableSig, teamTables } from "./pictures.ts";
 import { matchKey, maybeRefreshImages, maybeStartRun } from "./runs.ts";
 import { clearOld, saveOrigin, setup, updateCommands } from "./telegram.ts";
-import { pruneIdle } from "./signup.js";
-import { handleUpdate } from "./updates.js";
+import { pruneIdle } from "./signup.ts";
+import { handleUpdate } from "./updates.ts";
 import { flushUsage } from "./usage.ts";
 import { findTimezone, shortName, startOfDay } from "./util.ts";
 
@@ -86,7 +86,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext) {
     if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.WEBHOOK_SECRET) {
       return new Response("forbidden", { status: 403 });
     }
-    const update = await request.json();
+    const update = await request.json<Update>();
     ctx.waitUntil(saveOrigin(env, url.origin).catch(() => {}));
     ctx.waitUntil(handleUpdate(update, env).catch((e) => alertOwner(env, "a Telegram update", e)));
     return new Response("ok");
