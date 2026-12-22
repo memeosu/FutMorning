@@ -45,6 +45,16 @@ async def test_after_the_budget_the_model_is_asked_to_hand_in(model, match):
     assert isinstance(nudge, HumanMessage) and "submit_analysis now" in nudge.content
 
 
+async def test_an_empty_reply_is_asked_once_to_hand_in(model, match):
+    llm = model(AIMessage(content=""), asks(call("submit_analysis", SUBMIT)))
+    out = await analyse(build_graph(llm), match, REAL)
+    assert out.result.verdict == SUBMIT["verdict"]
+    assert "Nothing was handed in" in llm.seen[1][-1].content
+    assert not any(isinstance(m, AIMessage) for m in llm.seen[1])  # the empty reply isn't sent back
+    with pytest.raises(AnalysisFailed, match="no analysis came back"):
+        await analyse(build_graph(model(AIMessage(content=""), AIMessage(content=""))), match, REAL)
+
+
 async def test_a_model_that_never_hands_in_fails(model, match):
     llm = model(*[asks(call("match_events", {}, i)) for i in range(4)])
     with pytest.raises(AnalysisFailed, match="no analysis came back"):

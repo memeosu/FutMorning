@@ -5,7 +5,7 @@
     python analyst/eval/run.py plant test                   # how many altered numbers the check catches
     python analyst/eval/run.py report test                  # results/<model>-<split>.json and paired-<split>.json
 
-Only `run` and `judge` call the API, and they need DEEPSEEK_API_KEY. Matches already done are
+Only `run` and `judge` call the API; they need GEMINI_API_KEY or DEEPSEEK_API_KEY, by the model. Matches already done are
 skipped, so a run can be stopped and carried on. The API lowers its concurrency limit as the
 account's balance falls: run one command at a time. A match the account's limit stopped isn't saved.
 What each command spent (at peak prices) is printed and added to cache/spend.jsonl.

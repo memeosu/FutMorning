@@ -173,6 +173,11 @@ def usage_of(messages):
 
 
 RESEARCH = {t.name for t in RESEARCH_TOOLS}
+HAND_IN = "Nothing was handed in. Call submit_analysis with your analysis."
+
+
+def is_empty(msg):
+    return not (text_of(msg).strip() or msg.tool_calls or msg.invalid_tool_calls)
 
 
 def submission(msg):
@@ -227,7 +232,8 @@ def build_graph(llm, max_rounds=MAX_ROUNDS):
                 "rounds": 0, "tool_calls": 0, "first": None, "checks": Checks(), "result": None}
 
     async def analyst(state: AnalystState) -> dict[str, Any]:
-        reply = await model.ainvoke([SystemMessage(SYSTEM), *state["messages"]])
+        said = [m for m in state["messages"] if not (isinstance(m, AIMessage) and is_empty(m))]  # an API may refuse those
+        reply = await model.ainvoke([SystemMessage(SYSTEM), *said])
         return {"messages": [reply], "tool_calls": sum(c["name"] != "submit_analysis" for c in reply.tool_calls)}
 
     def route(state: AnalystState) -> str:
@@ -257,6 +263,8 @@ def build_graph(llm, max_rounds=MAX_ROUNDS):
             if first is None:
                 raise
             found = first
+        if found is None and is_empty(last) and not any(m.content == HAND_IN for m in state["messages"]):
+            return {"messages": [HumanMessage(HAND_IN)]}  # it happens now and then: ask once
         if found is None:
             raise AnalysisFailed("no analysis came back")
         bad = unsupported(evidence_in(state["messages"]), found)

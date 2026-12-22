@@ -111,6 +111,55 @@
      "unsupported": 0
     }
    }
+  },
+  {
+   "model": "gemini-3.5-flash-lite",
+   "judge": "deepseek-v4-pro",
+   "stopped_by_account_limit": 0,
+   "matches": 12,
+   "failed": 0,
+   "errors": [],
+   "sent_back": 0,
+   "points_dropped": 0,
+   "tool_calls": {
+    "median": 4.0,
+    "p95": 6
+   },
+   "seconds": {
+    "median": 39.7,
+    "p95": 134.0
+   },
+   "cost_usd": {
+    "median": 0.0,
+    "p95": 0,
+    "total": 0
+   },
+   "first": {
+    "submissions": 12,
+    "points": 43,
+    "numbers": 118,
+    "numbers_unsupported": 0,
+    "unsupported_rate": 0.0,
+    "judged_points": 0,
+    "judge": {
+     "supported": 0,
+     "partly": 0,
+     "unsupported": 0
+    }
+   },
+   "final": {
+    "submissions": 12,
+    "points": 43,
+    "numbers": 118,
+    "numbers_unsupported": 0,
+    "unsupported_rate": 0.0,
+    "judged_points": 0,
+    "judge": {
+     "supported": 0,
+     "partly": 0,
+     "unsupported": 0
+    }
+   }
   }
  ]
 }

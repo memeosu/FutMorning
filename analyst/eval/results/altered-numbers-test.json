@@ -32,5 +32,22 @@
    "caught": 48,
    "rate": 0.261
   }
+ },
+ "gemini-3.5-flash-lite": {
+  "percent": {
+   "altered": 56,
+   "caught": 40,
+   "rate": 0.714
+  },
+  "decimal": {
+   "altered": 233,
+   "caught": 186,
+   "rate": 0.798
+  },
+  "integer": {
+   "altered": 322,
+   "caught": 102,
+   "rate": 0.317
+  }
  }
 }

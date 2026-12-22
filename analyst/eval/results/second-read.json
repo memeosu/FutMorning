@@ -74,6 +74,37 @@
     "partly",
     "partly"
    ]
+  },
+  "gemini-3.5-flash-lite": {
+   "5795571": [
+    "supported",
+    "supported",
+    "supported",
+    "supported"
+   ],
+   "5749783": [
+    "supported",
+    "supported",
+    "supported",
+    "partly"
+   ],
+   "5795572": [
+    "supported",
+    "supported",
+    "supported",
+    "supported"
+   ],
+   "1000025098": [
+    "supported",
+    "partly",
+    "supported"
+   ],
+   "1000025101": [
+    "supported",
+    "supported",
+    "supported",
+    "partly"
+   ]
   }
  },
  "judge_labels": {
