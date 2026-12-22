@@ -3,18 +3,19 @@
 // clean-up, or an update that couldn't be handled. The full error is in the logs
 // (Cloudflare dashboard -> Workers -> football-report-bot -> Logs).
 
-import { esc } from "./util.js";
-import { send } from "./telegram.js";
+import type { Env } from "./types.ts";
+import { errorText, esc } from "./util.ts";
+import { send } from "./telegram.ts";
 
 export const ALERT_EVERY = 6 * 3600e3; // the same problem is reported at most this often
 
 // Never throws: a failing alert must not hide the error it's about.
-export async function alertOwner(env, what, error, now = Date.now()) {
-  const message = String(error?.message || error).slice(0, 400);
-  console.log(`${what} failed:`, error?.stack || error);
+export async function alertOwner(env: Env, what: string, error: unknown, now = Date.now()) {
+  const message = errorText(error).slice(0, 400);
+  console.log(`${what} failed:`, error instanceof Error ? error.stack : error);
   try {
     const key = `_alert:${what}`;
-    const last = await env.DB.prepare("SELECT t FROM state WHERE key = ?").bind(key).first();
+    const last = await env.DB.prepare("SELECT t FROM state WHERE key = ?").bind(key).first<{ t: number }>();
     if (last && now - last.t < ALERT_EVERY) return false;
     await env.DB.prepare("INSERT OR REPLACE INTO state (key, value, t) VALUES (?, '{}', ?)").bind(key, now).run();
     const where = env.DEPLOY_ENV === "staging" ? " (staging)" : "";
@@ -22,7 +23,7 @@ export async function alertOwner(env, what, error, now = Date.now()) {
       `<i>Not repeated for 6 hours. Details: Cloudflare → Workers → football-report-bot → Logs.</i>`);
     return true;
   } catch (e) {
-    console.log("alert failed too:", e.stack || e);
+    console.log("alert failed too:", e instanceof Error ? e.stack : e);
     return false;
   }
 }

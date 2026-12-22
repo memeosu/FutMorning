@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { _test } from "../src/index.js";
+import { _test } from "../src/index.ts";
 import { legacySchema, makeEnv } from "./helpers.js";
 
 const { MIGRATIONS, SCHEMA, ensureSchema } = _test;
@@ -14,7 +14,8 @@ test("migrations are numbered 1, 2, 3... with nothing skipped", () => {
 test("a new database gets every table and column", async () => {
   const env = makeEnv();
   await ensureSchema(env);
-  assert.deepEqual(env.DB.tables(), ["admin_sessions", "channels", "deliveries", "follows", "images", "messages", "rate", "schema_migrations", "state", "usage", "users"]);
+  assert.deepEqual(env.DB.tables(), ["admin_sessions", "analyses", "channels", "deliveries", "follows", "images", "matches", "messages", "rate", "schema_migrations", "state",
+    "team_fixtures", "team_matches", "usage", "users"]);
   assert.ok(env.DB.columns("follows").includes("pos"));
   assert.ok(env.DB.columns("images").includes("sig"));
   assert.ok(env.DB.columns("users").includes("onboard"));

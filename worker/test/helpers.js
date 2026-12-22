@@ -109,3 +109,18 @@ export function makeCtx() {
   const pending = [];
   return { waitUntil: (p) => pending.push(p), done: () => Promise.all(pending) };
 }
+
+// Stored matches for the history tools: Madrid's xG goes 1.0, 2.0 in October and 3.0 in November.
+export const REAL = 8633, BARCA = 8634;
+const side = (id, name, score, stats = {}) => ({ id, name, score, stats });
+const record = (id, day, home, away, extra = {}) => ({
+  match_id: id, kickoff: Date.parse(`${day}T20:00:00Z`), finished_at: Date.parse(`${day}T21:52:00Z`), league_id: 87, league: "LaLiga", round: "", status: "FT",
+  pens: null, motm: null, home, away, goals: [], ...extra,
+});
+export const MATCHES = [
+  record("101", "2026-10-03", side(REAL, "Real Madrid", 1, { xg: 1.0, possession: 60, shots: 10 }), side(9906, "Atletico Madrid", 1, { xg: 0.8, possession: 40, shots: 7 })),
+  record("102", "2026-10-25", side(BARCA, "Barcelona", 3, { xg: 2.4, possession: 58, shots: 17 }), side(REAL, "Real Madrid", 2, { xg: 2.0, possession: 42, shots: 9 }), {
+    round: "Round 10", motm: "Pedri", goals: [{ minute: "12'", side: "away", player: "Vinícius Júnior", kind: "goal" }, { minute: "45+2'", side: "home", player: "Raphinha", kind: "pen" }],
+  }),
+  record("103", "2026-11-24", side(REAL, "Real Madrid", 4, { xg: 3.0, possession: 55, shots: 20 }), side(9885, "Juventus", 0, { xg: 0.3, possession: 45, shots: 4 }), { league_id: 42, league: "Champions League" }),
+];

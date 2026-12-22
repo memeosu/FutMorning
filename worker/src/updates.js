@@ -1,15 +1,16 @@
 // Each Telegram update: commands, button presses and typed answers.
 
 import { adminLink } from "./admin.js";
+import { cmdAsk } from "./ask.ts";
 import { cmdFollow, cmdLast, cmdNext, cmdReport, cmdTable, cmdTeams, cmdTimezone, cmdUnfollow, cmdUsers, cmdWindow, decide, pickAction } from "./commands.js";
-import { ensureOwner, getFollows, getUser, isOwner } from "./db.js";
+import { ensureOwner, getFollows, getUser, isOwner } from "./db.ts";
 import { onboardAction, onboardText, startOnboarding } from "./onboarding.js";
-import { showTable } from "./pictures.js";
-import { startReport } from "./runs.js";
+import { showTable } from "./pictures.ts";
+import { startReport } from "./runs.ts";
 import { CLEAR_CONFIRM, clearAction, cmdSettings, settingsAction } from "./settings.js";
 import { cleanSource, join, overLimit } from "./signup.js";
-import { remember, send, tg } from "./telegram.js";
-import { esc } from "./util.js";
+import { remember, send, tg } from "./telegram.ts";
+import { esc } from "./util.ts";
 
 export function help(u) {
   return [
@@ -19,6 +20,7 @@ export function help(u) {
     "/next: next match for each of your teams",
     "/last: last result, with a button for the full card + highlights",
     "/table: league table",
+    "/ask <i>question</i>: about your teams' matches, e.g. <code>/ask how has our xG changed since October?</code>",
     "/teams: your teams and settings",
     "/follow <i>team</i>: e.g. <code>/follow Liverpool</code>",
     "/unfollow <i>team</i>: stop following",
@@ -92,6 +94,7 @@ export async function handleUpdate(update, env) {
   }
   if (!m) {
     if (user.onboard) return onboardText(env, user, msg.text.trim()).catch((e) => send(env, chat, `⚠️ ${esc(e.message)}`));
+    if (/\?$/.test(msg.text.trim()) && env.DEEPSEEK_API_KEY) return cmdAsk(env, user, msg.text.trim());
     return send(env, chat, "Send /help to see the commands.");
   }
   if (user.onboard) { // a command ends any step waiting for text
@@ -114,6 +117,7 @@ export async function handleUpdate(update, env) {
       unfollow: () => cmdUnfollow(env, user, arg),
       timezone: () => cmdTimezone(env, user, arg),
       window: () => cmdWindow(env, user, arg),
+      ask: () => cmdAsk(env, user, arg),
       report: () => cmdReport(env, user, arg),
       users: () => (isOwner(env, chat) ? cmdUsers(env) : null),
       admin: () => (isOwner(env, chat) ? adminLink(env) : null),

@@ -1,9 +1,9 @@
 // Self-serve sign-up and the abuse limits.
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import worker, { _test } from "../src/index.js";
+import worker, { _test } from "../src/index.ts";
 import { setSignupMode } from "../src/signup.js";
-import { flushUsage } from "../src/usage.js";
+import { flushUsage } from "../src/usage.ts";
 import { OWNER, fakeFetch, makeCtx, makeEnv, telegramUpdate } from "./helpers.js";
 
 let env, net;

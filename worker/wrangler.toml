@@ -1,5 +1,5 @@
 name = "football-report-bot"
-main = "src/index.js"
+main = "src/index.ts"
 compatibility_date = "2026-11-01"
 
 # :05 starts the GitHub run when a followed team's match is over;
@@ -9,11 +9,12 @@ crons = ["5 * * * *", "55 * * * *"]
 
 [vars]
 GITHUB_REPO = "memeosu/FutMorning"
-MAX_USERS = "10"     # people who can use the bot, you included (waiting requests count too)
+MAX_USERS = "30"     # people who can use the bot, you included (waiting requests count too)
 MAX_TEAMS = "5"      # teams per person (no limit for you)
 MAX_REPORTS = "5"    # /report requests per person per day (no limit for you)
 SIGNUP = "open"      # open: /start lets people in; approval: you approve each; closed. The admin page can change it
-MAX_SIGNUPS_DAY = "3"  # open sign-ups a day; more wait for your approval
+MAX_SIGNUPS_DAY = "10" # open sign-ups a day; more wait for your approval
+MAX_ASKS = "10"        # /ask questions per person per day (no limit for you)
 MAX_PER_MINUTE = "20"  # messages and button presses per person per minute (none for you)
 
 # Logs: every console.log and error, kept 3 days on the free plan (200,000 a day).
@@ -29,7 +30,7 @@ database_name = "football-report"
 database_id = "8fd53264-c8a2-4b86-885a-ec4676dfebaa"
 
 # What bot.py has uploaded already goes out from here: one job per chat, retried with
-# backoff; after 5 tries it lands on the dead-letter queue, which tells the owner.
+# backoff (and /ask questions, answered here); after 5 tries it lands on the dead-letter queue, which tells the owner.
 # Created once with: npx wrangler queues create football-report-deliveries (and -dlq)
 [[queues.producers]]
 binding = "DELIVERIES"
@@ -37,8 +38,8 @@ queue = "football-report-deliveries"
 
 [[queues.consumers]]
 queue = "football-report-deliveries"
-max_batch_size = 10
-max_batch_timeout = 2
+max_batch_size = 1    # the free plan allows 50 database queries a run, and one busy job can need most of them
+max_batch_timeout = 0
 max_retries = 5
 dead_letter_queue = "football-report-deliveries-dlq"
 
@@ -69,6 +70,7 @@ MAX_TEAMS = "5"
 MAX_REPORTS = "20"
 SIGNUP = "open"
 MAX_SIGNUPS_DAY = "3"
+MAX_ASKS = "20"
 MAX_PER_MINUTE = "20"
 
 [[env.staging.d1_databases]]
@@ -82,8 +84,8 @@ queue = "football-report-staging-deliveries"
 
 [[env.staging.queues.consumers]]
 queue = "football-report-staging-deliveries"
-max_batch_size = 10
-max_batch_timeout = 2
+max_batch_size = 1    # the free plan allows 50 database queries a run, and one busy job can need most of them
+max_batch_timeout = 0
 max_retries = 5
 dead_letter_queue = "football-report-staging-deliveries-dlq"
 

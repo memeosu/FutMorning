@@ -2,7 +2,7 @@
 // answered by the Worker from the primary source (faked) and the database.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
-import worker, { _test } from "../src/index.js";
+import worker, { _test } from "../src/index.ts";
 import { OWNER, fakeFetch, fixture, legacySchema, makeCtx, makeEnv, telegramUpdate } from "./helpers.js";
 
 const NOW = Date.parse("2026-12-08T00:00:00Z"); // 08:00 in Singapore, a Tuesday

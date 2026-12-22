@@ -1,7 +1,7 @@
 // The Worker end to end: its API for bot.py, Telegram updates, and starting runs.
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import worker, { _test } from "../src/index.js";
+import worker, { _test } from "../src/index.ts";
 import { OWNER, fakeFetch, fixture, legacySchema, makeCtx, makeEnv, telegramUpdate } from "./helpers.js";
 
 let env, net;

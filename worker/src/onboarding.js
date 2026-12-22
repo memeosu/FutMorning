@@ -1,10 +1,10 @@
 // Onboarding in the chat: a team, then the time zone, and done. The Mini App does the same in two taps.
 
 import { HIGHLIGHTS, followTeam, setTimezone, tzSet } from "./commands.js";
-import { getFollows } from "./db.js";
-import { searchTeams } from "./primary.js";
-import { appButton, send, tg } from "./telegram.js";
-import { chunk, esc, findTimezone, fmtTime, validTz } from "./util.js";
+import { getFollows } from "./db.ts";
+import { searchTeams } from "./primary.ts";
+import { appButton, send, tg } from "./telegram.ts";
+import { chunk, esc, findTimezone, fmtTime, validTz } from "./util.ts";
 
 // New users choose teams and time zone with buttons (callback data "ob:<step>[:arg][:s]").
 // ":s" marks a single choice (/follow or /timezone without text): confirm and stop, no further steps.

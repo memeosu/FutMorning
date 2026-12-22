@@ -1,7 +1,7 @@
 // /settings and its buttons: team order, dropping a team, the morning window, clearing the chat.
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import worker, { _test } from "../src/index.js";
+import worker, { _test } from "../src/index.ts";
 import { OWNER, fakeFetch, legacySchema, makeCtx, makeEnv, telegramUpdate } from "./helpers.js";
 
 let env, net;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import worker, { _test } from "../src/index.js";
+import worker, { _test } from "../src/index.ts";
 import { OWNER, fakeFetch, fixture, makeCtx, makeEnv } from "./helpers.js";
 
 let env;

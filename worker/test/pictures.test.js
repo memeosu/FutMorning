@@ -1,7 +1,7 @@
 // The picture fingerprints must equal bot.py's: tests/test_pictures.py checks the same golden file.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { _test } from "../src/index.js";
+import { _test } from "../src/index.ts";
 import { fixture } from "./helpers.js";
 
 const team = fixture("primary_team_8633.json");

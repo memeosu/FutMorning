@@ -4,13 +4,13 @@
 // 10 minutes. Opening it signs that browser in for 7 days (an HttpOnly cookie). Changes are
 // form posts, accepted only from this page (same-origin check plus a SameSite=Strict cookie).
 
-import { isOwner, limits } from "./db.js";
-import { UA } from "./primary.js";
-import { dispatchRun, gh } from "./runs.js";
+import { isOwner, limits } from "./db.ts";
+import { UA } from "./primary.ts";
+import { dispatchRun, gh } from "./runs.ts";
 import { MODES, applyDecision, setSignupMode, signupMode } from "./signup.js";
-import { send } from "./telegram.js";
-import { QUOTAS, today, usageDays } from "./usage.js";
-import { esc } from "./util.js";
+import { send } from "./telegram.ts";
+import { QUOTAS, today, usageDays } from "./usage.ts";
+import { esc } from "./util.ts";
 import { checkInitData } from "./miniapp.js";
 
 const COOKIE = "fm_admin";

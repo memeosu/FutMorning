@@ -1,10 +1,10 @@
 // /settings and /clear.
 
 import { clearWindow, setWindow, windowLine } from "./commands.js";
-import { getFollows } from "./db.js";
-import { dropImages } from "./pictures.js";
-import { appButton, send, tg } from "./telegram.js";
-import { esc } from "./util.js";
+import { getFollows } from "./db.ts";
+import { dropImages } from "./pictures.ts";
+import { appButton, send, tg } from "./telegram.ts";
+import { esc } from "./util.ts";
 
 export const WINDOWS = ["00:00-08:00", "01:00-08:00", "02:00-09:00", "05:00-11:00"];
 

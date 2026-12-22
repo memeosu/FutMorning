@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { _test } from "../src/index.js";
+import { _test } from "../src/index.ts";
 
 test("time zones from city names, aliases and zone ids", () => {
   assert.equal(_test.findTimezone("London"), "Europe/London");

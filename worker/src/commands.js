@@ -1,14 +1,14 @@
 // The commands: /next, /last, /table, /report, /follow, /timezone, /window, /users, and joining.
 
-import { getFollows, isOwner, limits } from "./db.js";
-import { backupTeamId } from "./backup.js";
-import { primaryMatch, primaryTeam, goalLines, lastFixture, nextFixture, searchTeam } from "./primary.js";
+import { getFollows, isOwner, limits } from "./db.ts";
+import { backupTeamId } from "./backup.ts";
+import { primaryMatch, primaryTeam, goalLines, lastFixture, nextFixture, searchTeam } from "./primary.ts";
 import { teamStep, tzStep } from "./onboarding.js";
-import { UPDATING, dropImages, expectedPictures, sendPicture, showTable, storedImages, tableSig, tablesMatch, teamTables } from "./pictures.js";
-import { requestRedraw, startReport } from "./runs.js";
+import { UPDATING, dropImages, expectedPictures, sendPicture, showTable, storedImages, tableSig, tablesMatch, teamTables } from "./pictures.ts";
+import { requestRedraw, startReport } from "./runs.ts";
 import { applyDecision } from "./signup.js";
-import { send, tg } from "./telegram.js";
-import { chunk, esc, findTimezone, fmtDate, fmtTime, kickoffInWindow, pad, padEnd, sameName, shortName, toMin, until } from "./util.js";
+import { send, tg } from "./telegram.ts";
+import { chunk, esc, findTimezone, fmtDate, fmtTime, kickoffInWindow, pad, padEnd, sameName, shortName, toMin, until } from "./util.ts";
 
 // The owner's ✅ / ❌ / 🗑 / 🚫 buttons: do it, and turn the message into what happened.
 export async function decide(env, q, action, chat) {

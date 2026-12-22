@@ -9,11 +9,11 @@
 // MAX_PER_MINUTE messages or button presses a minute, and accounts that never pick a team
 // are removed after IDLE_DAYS, so drive-by sign-ups don't hold places.
 
-import { countUsers, getUser, isOwner, limits } from "./db.js";
+import { countUsers, getUser, isOwner, limits } from "./db.ts";
 import { WELCOME, startOnboarding } from "./onboarding.js";
-import { send, tg } from "./telegram.js";
-import { tally, usedToday } from "./usage.js";
-import { esc } from "./util.js";
+import { send, tg } from "./telegram.ts";
+import { tally, usedToday } from "./usage.ts";
+import { esc } from "./util.ts";
 
 export const MODES = ["open", "approval", "closed"];
 export const IDLE_DAYS = 3;

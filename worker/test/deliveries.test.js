@@ -1,7 +1,7 @@
 // The deliveries ledger (nothing sent twice) and the queue that sends what's already uploaded.
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import worker, { _test } from "../src/index.js";
+import worker, { _test } from "../src/index.ts";
 import { OWNER, fakeFetch, fixture, makeCtx, makeEnv } from "./helpers.js";
 
 const KEY = "20261202T2000-4003"; // Juventus v Real Madrid in the team fixture

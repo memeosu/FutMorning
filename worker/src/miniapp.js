@@ -6,14 +6,14 @@
 // and its age, so the chat id it names is the person using the app. No login.
 
 import { clearWindow, followTeam, setTimezone, setWindow } from "./commands.js";
-import { getFollows, getUser, isOwner, limits } from "./db.js";
-import { searchTeams } from "./primary.js";
+import { getFollows, getUser, isOwner, limits } from "./db.ts";
+import { searchTeams } from "./primary.ts";
 import { POPULAR, ZONES, doneStep } from "./onboarding.js";
-import { dropImages } from "./pictures.js";
+import { dropImages } from "./pictures.ts";
 import { WINDOWS } from "./settings.js";
 import { join, signupMode } from "./signup.js";
-import { send } from "./telegram.js";
-import { findTimezone, fmtTime, toMin, validTz } from "./util.js";
+import { send } from "./telegram.ts";
+import { findTimezone, fmtTime, toMin, validTz } from "./util.ts";
 
 export const INIT_MAX_AGE = 24 * 3600e3; // Telegram's own advice: don't trust old initData
 
