@@ -1,6 +1,7 @@
 """The report as text and the photo captions."""
 from html import escape
 
+from .context import context_lines
 from .util import short_team
 
 
@@ -22,6 +23,7 @@ def build_report(m, tz):
         f"{escape(league)}\n"
         f"{kickoff.strftime('%a %d %b, %H:%M')} ({tz.key.split('/')[-1].replace('_', ' ')} time)"
     ]
+    parts += context_lines(m)
     if m["timeline"]:
         parts.append("<b>Timeline</b>\n" + "\n".join(m["timeline"]))
     if m["stats"]:
@@ -81,6 +83,7 @@ def report_caption(m, tz):
     if m.get("motm") and m["motm"][0]:
         r = f" {m['motm'][1]:.1f}" if m["motm"][1] else ""
         line += f" · ⭐ {escape(m['motm'][0].split()[-1])}{r}"
+    line = "\n".join([line, *context_lines(m)])
     details = []
     goals = [e for e in m.get("events") or [] if e["kind"] == "goal"]
     if goals:

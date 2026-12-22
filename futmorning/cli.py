@@ -7,9 +7,10 @@ from datetime import date, datetime, timedelta, timezone
 from html import escape
 
 from .config import BOT_API, DELIVER_FOR, SAME_MATCH, VIDEO_WAIT, WINDOW_GRACE, load_config
+from .context import add_context
 from .delivery import build_match, card_order, deliver, deliver_analyses, send_digest
 from .highlights import load_channels, save_channels, save_usage
-from .history import backfill, save_built
+from .history import backfill, fill_gaps, save_built
 from .ledger import Ledger
 from .matches import find_matches
 from .pictures import refresh_images
@@ -122,10 +123,13 @@ def main():
         keys = [card_order(x, built) for x in built]  # the full cards follow the digest's order
         built = [x for _, x in sorted(zip(keys, built), key=lambda kx: kx[0])]
         try:
+            add_context(built)
             deliver(built, users, cfg, ledger, persist, force, args.dry_run)
             if not testing and not args.dry_run:
                 save_built(built)
             deliver_analyses(built, users, ledger, persist, force, args.dry_run)
+            if not testing and not args.dry_run:
+                fill_gaps(built)
         except Exception as e:
             errors.append(f"delivery: {type(e).__name__}: {e}")
             print(f"ERROR {errors[-1]}", file=sys.stderr)

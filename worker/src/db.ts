@@ -61,7 +61,7 @@ export const MIGRATIONS: { id: number; name: string; sql: string[] }[] = [
   { id: 7, name: "users.source", sql: ["ALTER TABLE users ADD COLUMN source TEXT"] },
   // the time window is optional: off (every match as soon as it's over) unless someone turns it on
   { id: 8, name: "users.window_on", sql: ["ALTER TABLE users ADD COLUMN window_on INTEGER NOT NULL DEFAULT 0"] },
-  // every finished match a run builds, kept for /ask and /mcp (history.ts): one row a match,
+  // every finished match a run builds, kept for the reports' season context and /mcp (history.ts): one row a match,
   // and one per team with the stats as columns, so "xG by month" is a plain query
   {
     id: 9, name: "match history", sql: [
@@ -75,15 +75,13 @@ export const MIGRATIONS: { id: number; name: string; sql: string[] }[] = [
   // team's page every hour (runs.ts)
   { id: 10, name: "team fixtures", sql: ["CREATE TABLE IF NOT EXISTS team_fixtures (team_id INTEGER PRIMARY KEY, fixtures TEXT NOT NULL, t INTEGER NOT NULL)"] },
   // for the status page: when each message first arrived (t moves when /report sends it again)
-  // and what each match analysis took. And /ask questions a day
+  // and what each match analysis took.
   {
     id: 11, name: "reliability", sql: [
       "ALTER TABLE deliveries ADD COLUMN first_sent INTEGER",
       "UPDATE deliveries SET first_sent = t WHERE status = 'sent' AND attempts <= 1 AND first_sent IS NULL",
       "CREATE TABLE IF NOT EXISTS analyses (match_key TEXT NOT NULL, focus TEXT NOT NULL, model TEXT NOT NULL, seconds REAL, input_tokens INTEGER NOT NULL DEFAULT 0, cached_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, cost_usd REAL, tool_calls INTEGER NOT NULL DEFAULT 0, unsupported_first INTEGER NOT NULL DEFAULT 0, revised INTEGER NOT NULL DEFAULT 0, dropped INTEGER NOT NULL DEFAULT 0, t INTEGER NOT NULL, PRIMARY KEY (match_key, focus))",
       "CREATE INDEX IF NOT EXISTS analyses_t ON analyses (t)",
-      "ALTER TABLE users ADD COLUMN asks_day TEXT NOT NULL DEFAULT ''",
-      "ALTER TABLE users ADD COLUMN asks_count INTEGER NOT NULL DEFAULT 0",
     ],
   },
 ];
@@ -115,7 +113,6 @@ export const limits = (env: Env) => ({
   users: num(env.MAX_USERS, 10),
   teams: num(env.MAX_TEAMS, 5),
   reports: num(env.MAX_REPORTS, 5),
-  asks: num(env.MAX_ASKS, 10), // /ask questions per person per day
   signupsPerDay: num(env.MAX_SIGNUPS_DAY, 5), // open sign-up: more than this a day wait for the owner
   perMinute: num(env.MAX_PER_MINUTE, 20),     // messages and button presses per person per minute
 });

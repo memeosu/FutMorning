@@ -23,7 +23,6 @@ export function statusPage(r: Reliability): string {
     ["Matches covered", show(r.matches), "With at least one message sent."],
     ["Match analyses", show(a.written), `${a.sent_back_for_a_number} sent back because a number wasn't in the match data; ${a.points_dropped} points dropped for good.`],
     ["Cost of an analysis", a.average_cost_usd === null ? none : `$${a.average_cost_usd.toFixed(4)}`, "What the language model charged, at its peak price; $0 on a free plan. Everything else runs on free plans."],
-    ["Questions answered", show(r.questions.answered), `${r.questions.failed} failed.`],
   ];
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FutMorning status</title><meta name="description" content="How quickly and reliably FutMorning delivers match reports"><style>${CSS}</style></head><body><main>
 <h1>FutMorning status</h1><p>The last ${r.days} days, measured from the bot's own delivery records.</p>

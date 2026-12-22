@@ -11,7 +11,7 @@ from langchain_core.rate_limiters import InMemoryRateLimiter
 from langchain_openai import ChatOpenAI
 
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
-PER_MINUTE = 12  # under the limit of 15, as /ask has the same key
+PER_MINUTE = 12  # under the limit of 15, to leave some room
 REQUEST_TIMEOUT = 60  # seconds: replies take a few; at busy times one can hang, and trying again is quicker
 
 

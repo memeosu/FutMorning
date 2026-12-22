@@ -25,7 +25,7 @@ It runs the same GitHub workflow as the real bot. The staging Worker asks for it
    - `WEBHOOK_SECRET`: any long random string
    - `BOT_API_KEY`: another long random string (not the real bot's)
    - `GITHUB_TOKEN`: the same kind of token as the real Worker's (Actions: read and write on this repo); the same token works
-   - `GEMINI_API_KEY` (optional, for `/ask`) and `MCP_API_KEY` (optional, for `/mcp`: a long random string)
+   - `MCP_API_KEY` (optional, for `/mcp`: a long random string)
 
 4. **Deploy it**, then connect Telegram to it:
    ```

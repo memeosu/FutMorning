@@ -13,13 +13,13 @@ Once that worked, I figured plenty of people have the same problem with their ow
 Each person follows their own teams and gets **every match of them, as soon as it's over**, whatever time it kicked off. Anyone who'd rather only get the overnight ones can turn on a **time window** (say 01:00–08:00 their time): then only kickoffs inside it are sent, by its end.
 
 0. **Results digest**, when two or more of your matches finished since the last run: one picture of every result, grouped by league in your team order, with WIN/DRAW/LOSS, kickoff time and player of the match. The full cards below follow the same order.
-1. **Match card image**: league-coloured stripe, logos in a glow of each club's colour, score, scorers/red cards/VAR, team stats with comparison bars in the clubs' colours (xG, big chances, shots, passes...), player of the match, next match
+1. **Match card image**: league-coloured stripe, logos in a glow of each club's colour, score, scorers/red cards/VAR, team stats with comparison bars in the clubs' colours (xG, big chances, shots, passes...), player of the match, next match. Under it, a line of [season context](#season-context-and-match-history) when something stands out
 2. **Lineups image**: both teams on a pitch in formation with photos, colour-coded player ratings, goal/assist/card/sub icons, and the substitutes
 3. **Highlights video** played right in Telegram, where one is available, shrunk under Telegram's 50 MB limit when needed
 4. **YouTube highlights link** when there's no video for that match. It works for any team you follow: the link comes from the club's own channel, or the league's (Premier League, Serie A...)
 5. **Tactical breakdown** a few minutes later, when the [match analyst](#match-analyst) is on: why the match went the way it did, from your side, with every number checked against the match data
 
-You can also [ask questions](#questions-and-match-history) about your teams' matches. Commands like `/next`, `/last` and `/table` answer at any time; `/next` and `/table` answer with pictures (below), and `/settings` changes your teams and the optional time window with buttons. Everything is free and runs in the cloud, so your PC can be off. Each person's chat is cleared once a day (06:55 their time) of the previous day's reports.
+Commands like `/next`, `/last` and `/table` answer at any time; `/next` and `/table` answer with pictures (below), and `/settings` changes your teams and the optional time window with buttons. Everything is free and runs in the cloud, so your PC can be off. Each person's chat is cleared once a day (06:55 their time) of the previous day's reports.
 
 ## How it works
 
@@ -63,11 +63,17 @@ It hands in with a `submit_analysis` tool, so the answer always has the same sha
 
 Each match is analysed once per side that someone follows, and the answer is kept in the match's state, so later runs don't pay for it again. The report run starts the analyst beside the bot, so there's nothing to host: add a `GEMINI_API_KEY` secret to the repository and it's on, with Google's free Gemini 3.5 Flash-Lite. The key comes from [Google AI Studio](https://aistudio.google.com/api-keys), from a project **without billing** (one on a prepay plan with no credit is refused). A `DEEPSEEK_API_KEY` works too and costs a fraction of a cent per match; if both are set, Gemini is used. Without a key, or if the analyst fails, everything else goes out as usual. `ANALYST_MODEL` (a repository variable: `gemini:<model>` or any LangChain `provider:model`) picks another model; `ANALYST_URL` and an `ANALYST_API_KEY` secret point the bot at an analyst hosted elsewhere (`docker build analyst/`).
 
-## Questions and match history
+## Season context and match history
 
-Every match a run builds is kept in the Worker's database: the score, the goals and 21 team stats for each side. `/ask how has our xG changed since October?` (or just the question, ending in a question mark) answers from it.
+The line under a report says how the match fits the team's season, when something stands out:
 
-A language model picks the lookups and writes the answer, but it only gets these read-only tools, and nothing about you except the teams you follow:
+> 📈 12 wins in a row · 3 clean sheets in a row
+
+It's plain counting (`futmorning/context.py`), no language model: winning, unbeaten, winless and losing runs, runs that just ended, clean sheets, games without a goal, and the most or least xG (or xG allowed) in at least 8 games. Friendlies don't count, a shoot-out ends any run of results, and the count stops at the first match that isn't stored, so a gap can't make a claim wrong. On Real Madrid's and Barcelona's 50 competitive matches from August to 20 December 2026, 39 got a line.
+
+It reads the match history: every match a run builds is kept in the Worker's database, with the score, the goals and 21 team stats for each side. After the reports, each run also adds up to 20 matches missing from the seasons of the teams it reported on. To add them all at once: Actions → "Football report" → Run workflow with `backfill` ticked (60 matches a run; run it again for the rest).
+
+**From an MCP client.** The history is also an [MCP](https://modelcontextprotocol.io) server at `https://<your worker>/mcp` (Streamable HTTP), so an AI app can query it. Set a long random `MCP_API_KEY` as a Worker secret and send it as `Authorization: Bearer <key>`; without the secret the address answers 404. Its five tools only read matches, and nothing about the bot's users is reachable from them:
 
 | Tool | Gives |
 |---|---|
@@ -77,13 +83,7 @@ A language model picks the lookups and writes the answer, but it only gets these
 | `match_details` | One match: goals and every stat |
 | `compare_teams` | Two teams' averages over the same period |
 
-Averages come from the database, not the model, and the same number check as the analyst's runs on the answer: a number that isn't in the tool results sends it back once, and if it's still there the message says so. Answers are worked out on the delivery queue, because Telegram wants its webhook answered at once. It needs the Worker secret `GEMINI_API_KEY` or `DEEPSEEK_API_KEY` (Gemini goes first).
-
-**Privacy.** On its free plan Google may use what it's sent to improve its products. The bot sends the question and the names of the teams the person follows, no name or chat id, and says so before someone's first answer.
-
-The history starts with the first run after an update. To add the season so far: Actions → "Football report" → Run workflow with `backfill` ticked (60 matches a run; run it again for the rest).
-
-**From an MCP client.** The same five tools are an [MCP](https://modelcontextprotocol.io) server at `https://<your worker>/mcp` (Streamable HTTP). Set a long random `MCP_API_KEY` as a Worker secret and send it as `Authorization: Bearer <key>`; without the secret the address answers 404.
+An earlier version answered questions in the chat with `/ask`. It worked, but the report arriving by itself is the point of the bot, and what people want to ask about (line-ups, injuries, the next match) isn't in this data, so it was replaced by the line above.
 
 ## Status page
 
@@ -120,7 +120,6 @@ A club with no official channel found is looked up again after 30 days.
 | `/settings` | Your teams with ⬆️ (reorder: the first leads your digest and tables) and ✖️ (asks before dropping), every match or a time window, and shortcuts to `/next`, `/table` and `/report` |
 | `/clear` | Asks, then deletes the bot's messages and your commands from the last 48 hours (also a 🧹 button in `/settings`). Telegram doesn't let bots delete older messages |
 | `/teams` | Your teams and settings |
-| `/ask how has our xG changed?` | An answer from the [stored matches](#questions-and-match-history). A message that ends in a question mark works too |
 | `/report` | Full card + highlights of your latest match now, whichever of your teams played it and whatever time it kicked off (`/report Arsenal` for one team) |
 | `/users` | Only for you: everyone using the bot, with a button to remove each one |
 
@@ -147,7 +146,6 @@ To stop abuse, whatever the mode: bot accounts are ignored, each person can send
 | `MAX_PER_MINUTE` | 20 | Messages and button presses per person per minute (none for you) |
 | `MAX_TEAMS` | 5 | Teams per friend (no limit for you) |
 | `MAX_REPORTS` | 5 | `/report` requests per friend per day, so nobody can use up the free GitHub minutes |
-| `MAX_ASKS` | 10 | `/ask` questions per friend per day |
 | `SIGNUP` | `open` | The sign-up mode until you change it on the admin page (`open`, `approval` or `closed`) |
 
 30 people is what the free plan's 50 database queries and 50 requests a run have been tested with (`worker/test/scale.test.js`); check that before going higher. Change a number, then run `npx wrangler deploy` in `worker/`.
@@ -200,7 +198,7 @@ Shared by everyone:
    ```powershell
    pwsh -ExecutionPolicy Bypass -File worker\setup.ps1
    ```
-   For `/ask` and MCP, also run `npx wrangler secret put GEMINI_API_KEY` and `npx wrangler secret put MCP_API_KEY` in `worker/`.
+   For MCP, also run `npx wrangler secret put MCP_API_KEY` in `worker/`.
    It's safe to run again: it skips what's done, redeploys and reconnects Telegram.
 6. Send `/follow <your team>` to the bot.
 
@@ -227,7 +225,7 @@ For an overview (failed messages, the queue, quotas), open the [admin page](#adm
 bot.py              entry point for the GitHub run (python bot.py --help)
 futmorning/         the bot, one module per job: primary, backup, highlights, delivery, telegram, pictures, render...
 worker/src/         the Worker: index.ts routes requests, api.ts is bot.py's API; runs, deliveries, pictures, db...
-                    history.ts has the stored matches and their tools, ask.ts and mcp.ts offer them, metrics.ts the status page
+                    history.ts has the stored matches and their tools, mcp.ts offers them, metrics.ts the status page
                     miniapp.js is the Settings app's API, miniapp-page.js its page; vendor/motion.js the bundled Motion
 worker/scripts/     vendor-motion.mjs rebuilds vendor/motion.js
 analyst/            the match analyst: match_analyst/ (schema, tools, graph, app), its tests and Dockerfile

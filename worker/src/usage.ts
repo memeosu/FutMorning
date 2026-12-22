@@ -33,9 +33,6 @@ export const QUOTAS = [
   { key: "primary", name: "Data source requests (Worker)", limit: null, note: "no published limit; keep it low" },
   { key: "telegram", name: "Telegram messages sent by the queue", limit: null, note: "Telegram allows about 30 a second" },
   { key: "github_runs", name: "GitHub runs started", limit: null, note: "free: the repo is public" },
-  { key: "asks", name: "/ask questions answered", limit: null, note: "each costs a fraction of a cent" },
-  { key: "ask_tokens_in", name: "/ask tokens read", limit: null, note: "by the language model" },
-  { key: "ask_tokens_out", name: "/ask tokens written", limit: null, note: "by the language model" },
   { key: "mcp_calls", name: "MCP tool calls", limit: null },
   { key: "signups", name: "New sign-ups", limit: "MAX_SIGNUPS_DAY" },
 ];

@@ -8,7 +8,8 @@ The modules, in the order a run uses them:
   delivery    builds each match once and sends it to its followers
   report      text report and captions
   highlights  official highlights on YouTube
-  history     every finished match, saved for the Worker's /ask and status figures
+  history     every finished match, saved for the season context, MCP and status figures
+  context     the line under a report: runs of results, most xG in a while
   privacy     keeps chat ids out of the public logs
   telegram    sending (video shrinks videos to fit)
   pictures    the /next and /table pictures (render draws every image)

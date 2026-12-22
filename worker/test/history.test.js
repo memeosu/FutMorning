@@ -123,3 +123,12 @@ test("MCP: needs its key, is off without one, and refuses what isn't the protoco
   delete env.MCP_API_KEY;
   assert.equal((await post(ping, { authorization: "Bearer undefined" })).status, 404);
 });
+
+test("bot.py gets the teams' matches with both sides' xG, and only with good ids", async () => {
+  const get = (q) => api(`/api/matches/teams?${q}`);
+  const { matches } = await (await get(`ids=8633&since=${Date.parse("2026-10-20")}`)).json();
+  assert.deepEqual(matches.map((m) => [m.match_id, m.home, m.goals_for, m.goals_against, m.xg, m.opponent_xg, m.status]), [["103", 1, 4, 0, 3, 0.3, "FT"], ["102", 0, 2, 3, 2, 2.4, "FT"]]);
+  assert.equal((await (await get("ids=8633,8634")).json()).matches.length, 4);
+  for (const q of ["", "ids=1;DROP", `ids=${Array(21).fill(1).join(",")}`]) assert.equal((await get(q)).status, 400);
+  assert.equal((await fetchWorker("/api/matches/teams?ids=8633")).status, 403);
+});

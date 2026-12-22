@@ -1,5 +1,6 @@
 // Match history: every finished match a run builds is kept (POST /api/matches), and the tools
-// that read it. /ask (ask.ts) and the MCP server (mcp.ts) offer the same tools.
+// that read it, which the MCP server (mcp.ts) offers. GET /api/matches/teams gives bot.py the
+// teams' seasons for the line under each report.
 //
 // The tools only read, and only match data: nothing about the bot's users is reachable from
 // them. Names of columns come from STATS, never from the caller, and every value is bound.
@@ -34,6 +35,15 @@ export async function matchesApi(request: Request, env: Env, url: URL): Promise<
   if (url.pathname === "/api/matches/ids" && request.method === "GET") {
     const { results } = await env.DB.prepare("SELECT match_id FROM matches").all<{ match_id: string }>();
     return Response.json({ ids: results.map((r) => r.match_id) });
+  }
+  if (url.pathname === "/api/matches/teams" && request.method === "GET") {
+    const ids = (url.searchParams.get("ids") || "").split(",").map(Number), since = Number(url.searchParams.get("since")) || 0;
+    if (ids.length > 20 || !ids.every((id) => Number.isInteger(id) && id > 0)) return new Response("bad ids", { status: 400 });
+    const { results } = await env.DB.prepare(
+      "SELECT tm.team_id, tm.match_id, tm.home, tm.goals_for, tm.goals_against, tm.xg, o.xg AS opponent_xg, m.status FROM team_matches tm JOIN matches m ON m.match_id = tm.match_id " +
+      `LEFT JOIN team_matches o ON o.match_id = tm.match_id AND o.team_id = tm.opponent_id WHERE tm.team_id IN (${ids.map(() => "?").join(", ")}) AND tm.kickoff >= ? ORDER BY tm.kickoff DESC`,
+    ).bind(...ids, since).all();
+    return Response.json({ matches: results });
   }
   if (url.pathname !== "/api/matches" || request.method !== "POST") return new Response("not found", { status: 404 });
   const { matches = [] } = await request.json<{ matches?: MatchRecord[] }>();

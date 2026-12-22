@@ -55,7 +55,6 @@ export async function reliability(env: Env, now = Date.now()) {
       written: analyses?.n ?? 0, average_cost_usd: analyses?.priced ? round((analyses.cost ?? 0) / analyses.priced, 4) : null, average_seconds: round(analyses?.seconds ?? null),
       sent_back_for_a_number: analyses?.caught ?? 0, points_dropped: analyses?.dropped ?? 0,
     },
-    questions: { answered: total("asks"), failed: total("asks_failed") },
   };
 }
 

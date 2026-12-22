@@ -49,6 +49,8 @@ class Run:
             "save_messages": lambda: self._count("saved_messages"),
             "refresh_images": lambda users, cfg, dry: self._count("pictures"),
             "find_matches": self._find, "build_match": self._build, "deliver": self._deliver,
+            "add_context": lambda built: self.order.append("context"),
+            "fill_gaps": lambda built: self.order.append("gaps"),
             "save_built": lambda built: self.order.append("history"),
             "deliver_analyses": lambda *a: self.order.append("analyses"),
             "backfill": lambda users, dry: self.backfills.append(([u["chat_id"] for u in users], dry)),
@@ -189,10 +191,10 @@ def test_no_digest_for_results_already_reported(env):
     assert r.digests == []
 
 
-def test_the_cards_go_out_before_the_history_and_the_breakdowns(env):
+def test_the_order_of_a_run(env):
     r = Run(env, [user("1")], [match()])
     cli.main()
-    assert r.order == ["cards", "history", "analyses"]
+    assert r.order == ["context", "cards", "history", "analyses", "gaps"]
 
 
 # --- failures -------------------------------------------------------------------------------------

@@ -45,4 +45,5 @@ def find_matches(users, since, until):
         m["team_info"] = [teams[f] for f in sorted(m["teams"])]
         m["next"] = {f: next_fixture(schedules[f], m["kickoff"] + timedelta(hours=3))
                      for f in m["teams"] if f in schedules}
+        m["schedule"] = {f: schedules[f] for f in m["teams"] if f in schedules}
     return sorted(matches, key=lambda m: m["kickoff"])

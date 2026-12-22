@@ -55,7 +55,7 @@ export async function botApi(request: Request, env: Env, url: URL): Promise<Resp
     return Response.json({ ok: true });
   }
   if (url.pathname === "/api/deliveries" || url.pathname.startsWith("/api/deliveries/")) return deliveriesApi(request, env, url);
-  if (url.pathname === "/api/matches" || url.pathname === "/api/matches/ids") return matchesApi(request, env, url);
+  if (url.pathname === "/api/matches" || url.pathname.startsWith("/api/matches/")) return matchesApi(request, env, url);
   if (url.pathname === "/api/analyses" && request.method === "POST") return saveAnalysis(env, await request.json());
   if (url.pathname === "/api/usage" && request.method === "POST") { // bot.py's YouTube quota use
     const n = Number((await request.json<{ youtube_units?: number }>()).youtube_units);

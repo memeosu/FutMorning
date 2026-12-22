@@ -22,7 +22,6 @@ export const COMMANDS: [string, string][] = [
   ["unfollow", "Stop following a team"],
   ["timezone", "Your time zone: /timezone London"],
   ["window", "Optional time window: /window 01:00-08:00"],
-  ["ask", "Ask about your teams' matches: /ask how has our xG changed?"],
   ["report", "Full card + highlights of the last match"],
   ["help", "What the bot can do"],
 ];
@@ -127,7 +126,7 @@ async function loadOrigin(env: Env) {
 }
 
 // Telegram's command menu, updated once after a deploy that changes it.
-export const COMMANDS_VERSION = "7"; // 4: the Settings menu button opens the Mini App; 6: /window is optional; 7: /ask
+export const COMMANDS_VERSION = "8"; // 4: the Settings menu button opens the Mini App; 6: /window is optional; 8: no /ask
 
 export async function updateCommands(env: Env) {
   const row = await env.DB.prepare("SELECT value FROM state WHERE key = '_commands'").first<{ value: string }>();

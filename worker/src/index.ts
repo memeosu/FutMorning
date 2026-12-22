@@ -13,7 +13,7 @@
 // /api/deliveries/queue, and the Worker's queue consumer sends it, with retries.
 //
 // Secrets: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (owner), WEBHOOK_SECRET, GITHUB_TOKEN, BOT_API_KEY;
-//          optional: GEMINI_API_KEY or DEEPSEEK_API_KEY (/ask), MCP_API_KEY (/mcp)
+//          optional: MCP_API_KEY (/mcp)
 // Vars:    GITHUB_REPO, MAX_USERS, MAX_TEAMS, MAX_REPORTS, SIGNUP, MAX_SIGNUPS_DAY, MAX_PER_MINUTE
 // Public:  /status (metrics.ts). With a key: /mcp (mcp.ts)
 // Admin:   /admin (sign in with the /admin command; see admin.js)
@@ -21,14 +21,13 @@
 // D1:      DB
 // Queues:  DELIVERIES (and its dead-letter queue)
 
-import type { AskJob, DeliveryJob, Env, QueueJob } from "./types.ts";
+import type { DeliveryJob, Env } from "./types.ts";
 import { adminRequest } from "./admin.js";
 import { appApi } from "./miniapp.js";
 import { APP_CSP, APP_HTML, APP_JS, MOTION_JS } from "./miniapp-page.js";
 import { alertOwner } from "./alerts.ts";
 import { cmdLast, cmdNext, cmdReport, cmdTable, pickAction } from "./commands.js";
 import { botApi } from "./api.ts";
-import { answerJob } from "./ask.ts";
 import { mcpRequest } from "./mcp.ts";
 import { reliability } from "./metrics.ts";
 import { statusPage } from "./status-page.ts";
@@ -56,17 +55,10 @@ export default {
 
   // DELIVERIES: one job per chat from bot.py, sent here with retries; its dead-letter queue
   // gets the jobs that failed every try.
-  async queue(batch: MessageBatch<QueueJob>, env: Env) {
+  async queue(batch: MessageBatch<DeliveryJob>, env: Env) {
     await ensureSchema(env);
     try {
-      if (batch.queue.endsWith("-dlq")) return await consumeDeadLetters(batch as MessageBatch<DeliveryJob>, env);
-      const isAsk = (m: Message<QueueJob>): m is Message<AskJob> => "ask" in m.body;
-      for (const m of batch.messages.filter(isAsk)) {
-        // answered once, or not at all: a retry could send the answer twice
-        await answerJob(env, m.body).catch((e) => alertOwner(env, "answering a question", e));
-        m.ack();
-      }
-      return await consumeDeliveries({ messages: batch.messages.filter((m): m is Message<DeliveryJob> => !isAsk(m)) }, env);
+      return await (batch.queue.endsWith("-dlq") ? consumeDeadLetters : consumeDeliveries)(batch, env);
     } finally {
       await flushUsage(env);
     }

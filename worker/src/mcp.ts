@@ -1,5 +1,5 @@
 // The match history as an MCP server (Model Context Protocol, Streamable HTTP) at /mcp, so any
-// MCP client can use the same tools as /ask. https://modelcontextprotocol.io/specification
+// MCP client can use the tools in history.ts. https://modelcontextprotocol.io/specification
 //
 // Stateless: each POST is one JSON-RPC message answered with JSON, with no session and no
 // server-sent stream, which the protocol allows and suits a Worker. It needs

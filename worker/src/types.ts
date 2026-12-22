@@ -3,15 +3,13 @@
 
 export interface Env {
   DB: D1Database;
-  DELIVERIES?: Queue<QueueJob>;
+  DELIVERIES?: Queue<DeliveryJob>;
   // secrets
   TELEGRAM_BOT_TOKEN: string;
   TELEGRAM_CHAT_ID: string; // the owner
   WEBHOOK_SECRET: string;
   GITHUB_TOKEN: string;
   BOT_API_KEY: string;
-  GEMINI_API_KEY?: string; // /ask answers only when this or DEEPSEEK_API_KEY is set; this one goes first
-  DEEPSEEK_API_KEY?: string;
   MCP_API_KEY?: string; // /mcp answers only when it's set
   // vars (wrangler.toml)
   GITHUB_REPO: string;
@@ -20,15 +18,11 @@ export interface Env {
   MAX_USERS?: string;
   MAX_TEAMS?: string;
   MAX_REPORTS?: string;
-  MAX_ASKS?: string;
   MAX_SIGNUPS_DAY?: string;
   MAX_PER_MINUTE?: string;
   SIGNUP?: string;
-  ASK_MODEL?: string;
   // tests point these elsewhere
   TELEGRAM_API?: string;
-  LLM_API?: string;
-  RETRY_SCALE?: string; // tests: 0, so retries don't wait
   // set per request: where Telegram fetches the /next and /table pictures
   PUBLIC_URL?: string;
 }
@@ -48,8 +42,6 @@ export interface User {
   clear_days: number;
   reports_day: string;
   reports_count: number;
-  asks_day: string;
-  asks_count: number;
   onboard: string | null;
   created: number;
   last_seen: number | null;
@@ -106,12 +98,6 @@ export interface DeliveryJob {
   chat: string;
   steps: Step[];
 }
-
-export interface AskJob {
-  ask: { chat: string; question: string };
-}
-
-export type QueueJob = DeliveryJob | AskJob;
 
 // ------------------------------------------------------------------ the primary source ----
 // Only what's read here. Its data has holes, so most of it is optional.

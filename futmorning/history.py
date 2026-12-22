@@ -1,7 +1,7 @@
 """Match history: every finished match's score, goals and team stats, kept by the Worker.
 
 Each run saves the matches it builds; `python bot.py --backfill` adds the season so far.
-The Worker's /ask answers and its delivery-time figures read them."""
+The line under each report (context.py), the Worker's MCP tools and its delivery-time figures read them."""
 import re
 import time
 from datetime import datetime, timedelta
@@ -13,6 +13,7 @@ from .telegram import redact
 
 BATCH = 20             # matches per request to the Worker
 BACKFILL_LIMIT = 60    # matches per --backfill run
+GAP_LIMIT = 20         # matches a normal run adds for teams with some missing
 BACKFILL_PAUSE = 1.0   # seconds between match pages
 
 # the source writes its half-time and full-time clocks in Central European time, wherever the match is
@@ -132,6 +133,29 @@ def backfill(users, dry, limit=BACKFILL_LIMIT):
                 todo[str(fx["match_id"])] = fx["kickoff"]
     ids = sorted(todo, key=todo.get, reverse=True)
     print(f"backfill: {len(ids)} match(es) to add, {min(len(ids), limit)} in this run")
+    stored = add_matches(ids[:limit], dry)
+    print(f"backfill: {stored} {'found (dry run, nothing stored)' if dry else 'stored'}")
+    return stored
+
+
+def fill_gaps(built, limit=GAP_LIMIT):
+    """After the reports: store what's missing of the season of the teams in this run, newest
+    first, so someone's new team has its context by its next matches. Never fails the run."""
+    try:
+        todo = {str(f["match_id"]): f["kickoff"] for c, _, _ in built for fixtures in (c.get("schedule") or {}).values()
+                for f in fixtures if f["finished"]}
+        if not todo:
+            return
+        have = set(map(str, api("/api/matches/ids")["ids"]))
+        ids = sorted(todo.keys() - have, key=todo.get, reverse=True)
+        if ids:
+            print(f"match history: {len(ids)} missing, {add_matches(ids[:limit], False)} added")
+    except Exception as e:
+        print(f"warning: match history not filled: {type(e).__name__}: {redact(str(e))}")
+
+
+def add_matches(ids, dry):
+    """Fetch these matches and store them. Returns how many there were."""
     batch, stored = [], 0
 
     def flush():
@@ -141,7 +165,7 @@ def backfill(users, dry, limit=BACKFILL_LIMIT):
         stored += len(batch)
         batch.clear()
 
-    for i, mid in enumerate(ids[:limit]):
+    for i, mid in enumerate(ids):
         if i:
             time.sleep(BACKFILL_PAUSE)
         try:
@@ -159,5 +183,4 @@ def backfill(users, dry, limit=BACKFILL_LIMIT):
         if len(batch) == BATCH:
             flush()
     flush()
-    print(f"backfill: {stored} {'found (dry run, nothing stored)' if dry else 'stored'}")
     return stored
