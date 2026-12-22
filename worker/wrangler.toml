@@ -54,8 +54,9 @@ max_batch_timeout = 5
 [env.staging]
 name = "football-report-bot-staging"
 
+# Only the match check: the free plan allows 5 cron triggers an account, so old messages aren't cleared here.
 [env.staging.triggers]
-crons = ["5 * * * *", "55 * * * *"]
+crons = ["5 * * * *"]
 
 [env.staging.observability]
 enabled = true
