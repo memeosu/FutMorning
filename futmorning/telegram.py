@@ -9,6 +9,7 @@ from pathlib import Path
 from . import videosrc
 from .config import BOT_API, PREVIEW_DIR, TG_LIMIT
 from .net import download, http
+from .privacy import hidden
 from .store import api
 from .util import parse_time
 from .video import fit_for_telegram, probe
@@ -187,5 +188,6 @@ def save_messages():
 
 
 def redact(msg):
+    """msg without the bot token or anyone's chat id."""
     token = os.getenv("TELEGRAM_BOT_TOKEN")
-    return msg.replace(token, "***") if token else msg
+    return hidden(msg.replace(token, "***") if token else msg)

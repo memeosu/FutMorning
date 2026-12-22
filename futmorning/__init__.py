@@ -8,6 +8,8 @@ The modules, in the order a run uses them:
   delivery    builds each match once and sends it to its followers
   report      text report and captions
   highlights  official highlights on YouTube
+  history     every finished match, saved for the Worker's /ask and status figures
+  privacy     keeps chat ids out of the public logs
   telegram    sending (video shrinks videos to fit)
   pictures    the /next and /table pictures (render draws every image)
   cli         the command line behind bot.py

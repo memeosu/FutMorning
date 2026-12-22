@@ -26,6 +26,7 @@ class Run:
         self.users, self.matches, self.state = users, list(matches), state if state is not None else {}
         self.built, self.delivered, self.digests, self.finds, self.alerts = [], [], [], [], []
         self.saved_state = self.saved_messages = self.pictures = 0
+        self.order, self.backfills = [], []
         self.ledger = Ledger(rows)
         self.broken = set(broken)
 
@@ -48,6 +49,9 @@ class Run:
             "save_messages": lambda: self._count("saved_messages"),
             "refresh_images": lambda users, cfg, dry: self._count("pictures"),
             "find_matches": self._find, "build_match": self._build, "deliver": self._deliver,
+            "save_built": lambda built: self.order.append("history"),
+            "deliver_analyses": lambda *a: self.order.append("analyses"),
+            "backfill": lambda users, dry: self.backfills.append(([u["chat_id"] for u in users], dry)),
             "send_digest": lambda u, items, cfg, dry: self.digests.append((u["chat_id"], [c["key"] for c, _ in items])),
             "tg_send": lambda text, chat, dry=False: self.alerts.append((chat, text)),
             "primary_match": lambda mid: {"general": {"matchTimeUTCDate": KO.isoformat()}},
@@ -71,6 +75,7 @@ class Run:
 
     def _deliver(self, built, users, cfg, ledger, persist, force, dry):
         self.delivered.append(([c["key"] for c, _, _ in built], dry))
+        self.order.append("cards")
 
 
 @pytest.fixture
@@ -184,6 +189,12 @@ def test_no_digest_for_results_already_reported(env):
     assert r.digests == []
 
 
+def test_the_cards_go_out_before_the_history_and_the_breakdowns(env):
+    r = Run(env, [user("1")], [match()])
+    cli.main()
+    assert r.order == ["cards", "history", "analyses"]
+
+
 # --- failures -------------------------------------------------------------------------------------
 
 def test_one_bad_match_doesnt_stop_the_others_and_the_run_still_fails(env):
@@ -203,6 +214,18 @@ def test_a_failed_run_alerts_the_owner_without_the_token_and_exits_red(env):
     assert exit_.value.code == 1
     [(chat, text)] = r.alerts
     assert chat == "1" and "OSError: Worker said no to ***" in text and "123:secret" not in text
+
+
+def test_nothing_a_run_prints_or_alerts_shows_a_chat_id(env, capsys):
+    env.setenv("CHAT", "255000111")
+    env.setattr(cli, "main", lambda: (print("sent to 255000111"), (_ for _ in ()).throw(OSError("chat 255000111 said no"))))
+    alerts = []
+    env.setattr(cli, "tg_send", lambda text, chat: alerts.append(text))
+    with pytest.raises(SystemExit):
+        cli.run()
+    out = capsys.readouterr()
+    assert "255000111" not in out.out + out.err + "".join(alerts)
+    assert "sent to chat-" in out.out and "chat-" in out.err
 
 
 def test_a_failed_dry_run_alerts_nobody(env):
@@ -228,6 +251,7 @@ def test_dry_run_builds_and_prints_but_saves_nothing(env):
     assert r.built == [(match()["key"], ["1"], False, True)]  # the ledger is offline
     assert r.delivered == [([match()["key"]], True)]
     assert (r.saved_state, r.saved_messages, r.pictures) == (0, 0, 0)
+    assert "history" not in r.order
 
 
 def test_date_tests_only_the_owner_and_resends_whatever_was_sent(env):
@@ -266,3 +290,9 @@ def test_refresh_images_only_redraws(env):
     cli.main()
     assert r.pictures == 1 and r.finds == [] and r.built == []
 
+
+
+def test_backfill_only_fills_the_history(env):
+    r = Run(env, [user("1"), user("2")], [match()], argv=["--backfill"])
+    cli.main()
+    assert r.backfills == [(["1", "2"], False)] and r.finds == [] and r.built == [] and r.pictures == 0

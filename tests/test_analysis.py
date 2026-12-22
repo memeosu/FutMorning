@@ -102,7 +102,7 @@ def analyst(patch):
     """The analyst service, in memory: records what it was asked."""
     asked = []
 
-    def answer(payload):
+    def answer(payload, timeout):
         asked.append(payload["focus_team_id"])
         return {**ANSWER, "headline": f"Breakdown for {payload['focus_team_id']}"}
     patch("ANALYST_URL", "http://analyst")
@@ -111,36 +111,72 @@ def analyst(patch):
     return asked
 
 
-def test_the_breakdown_follows_the_card_and_is_asked_for_once(telegram, cfg, worker_with_history, analyst):
+def test_the_breakdown_comes_after_everything_else_and_is_asked_for_once(telegram, cfg, worker_with_history, analyst):
     w = worker_with_history
     state = {}
     run([user("1"), user("2")], cfg, state)
     assert analyst == [REAL]  # one analysis for both Madrid fans
     sent = telegram.to("1")
-    assert [m for m, _ in sent] == ["sendMediaGroup", "sendMessage", "sendMessage"]
-    assert sent[1][1]["text"].startswith(f"🧠 <b>Breakdown for {REAL}</b>")
-    assert sent[2][1]["text"].startswith("🎬")  # then the highlights link
-    (job,) = [j for j in w.jobs if j["chat"] == "2"]
-    assert [s["kind"] for s in job["steps"]] == ["report", "analysis", "link"]
-    assert w.status("1", "analysis") == "sent"
+    assert [m for m, _ in sent] == ["sendMediaGroup", "sendMessage"]
+    assert sent[1][1]["text"].startswith("🎬")  # the card and the link don't wait for the analyst
+    assert w.status("1", "analysis") == w.status("2", "analysis") == "queued"  # plain text: the queue sends it
+    assert [[s["kind"] for s in j["steps"]] for j in w.jobs if j["chat"] == "2"] == [["report", "link"], ["analysis"]]
+    texts = [j["steps"][-1]["calls"][0]["body"]["text"] for j in w.jobs if j["steps"][-1]["kind"] == "analysis"]
+    assert len(texts) == 2 and all(t.startswith(f"🧠 <b>Breakdown for {REAL}</b>") for t in texts)
 
-    before = len(telegram.calls)
+    before, jobs = len(telegram.calls), len(w.jobs)
     run([user("1"), user("2")], cfg, state)
-    assert analyst == [REAL] and len(telegram.calls) == before, "kept in the match state, sent once"
+    assert analyst == [REAL] and (len(telegram.calls), len(w.jobs)) == (before, jobs), "kept in the match state, sent once"
 
 
 def test_fans_of_each_side_get_their_own(telegram, cfg, worker_with_history, analyst):
     run([user("1"), user("2", teams=((BARCA, "Barcelona"),)), user("3")], cfg, {})
-    assert analyst == [REAL, BARCA]  # one per side, however many fans each has
-    assert telegram.to("1")[1][1]["text"].startswith(f"🧠 <b>Breakdown for {REAL}</b>")
-    assert telegram.to("2")[1][1]["text"].startswith(f"🧠 <b>Breakdown for {BARCA}</b>")
+    assert sorted(analyst) == [REAL, BARCA]  # one per side, however many fans each has
+    got = {j["chat"]: j["steps"][0]["calls"][0]["body"]["text"] for j in worker_with_history.jobs if j["steps"][0]["kind"] == "analysis"}
+    assert got["1"].startswith(f"🧠 <b>Breakdown for {REAL}</b>") and got["3"] == got["1"]
+    assert got["2"].startswith(f"🧠 <b>Breakdown for {BARCA}</b>")
 
+
+def test_only_chats_that_got_the_report_get_the_breakdown(telegram, cfg, patch, worker_with_history, analyst):
+    def blocked(*a, **kw):
+        raise RuntimeError("HTTP 403: bot was blocked by the user")
+    patch("tg_call", blocked)
+    run([user("1")], cfg, {})
+    assert analyst == [] and worker_with_history.status("1", "analysis") is None
+
+
+def test_each_new_analysis_reports_its_time_and_cost(telegram, cfg, patch, worker_with_history, analyst):
+    patch("request_analysis", lambda payload, timeout: {
+        **ANSWER, "verdict": "", "model": "m", "seconds": 41.5,
+        "usage": {"input_tokens": 9000, "cached_tokens": 4000, "output_tokens": 1200, "cost_usd": 0.0042},
+        "checks": {"unsupported_first": 2, "revised": True, "dropped": 1}})
+    state = {}
+    run([user("1")], cfg, state)
+    run([user("1")], cfg, state, force=True)  # /report: sent again, not analysed again
+    assert worker_with_history.analyses == [{
+        "match_key": KEY, "focus": str(REAL), "model": "m", "seconds": 41.5, "input_tokens": 9000, "cached_tokens": 4000,
+        "output_tokens": 1200, "cost_usd": 0.0042, "tool_calls": 3, "revised": True, "unsupported_first": 2, "dropped": 1}]
+    assert state[KEY]["analysis"][str(REAL)].endswith("xG 1.84 v 0.92.")  # no verdict line
+
+
+def test_an_older_analyst_and_worker_are_fine(telegram, cfg, worker_with_history, analyst, capsys):
+    worker_with_history.old = True
+    run([user("1")], cfg, {})
+    assert worker_with_history.status("1", "analysis") == "queued"
+    assert "analysis figures not saved" in capsys.readouterr().out
+
+
+def test_analyses_stop_when_the_run_is_out_of_time(telegram, cfg, patch, worker_with_history, analyst, capsys):
+    patch("BUDGET", 10)
+    run([user("1")], cfg, {})
+    assert analyst == [] and "out of time" in capsys.readouterr().out
+    assert worker_with_history.status("1") == "sent"
 
 def test_a_failing_analyst_never_holds_up_the_report(telegram, cfg, worker_with_history, patch, capsys):
     patch("ANALYST_URL", "http://analyst")
     patch("primary_match", lambda mid: rich_match())
 
-    def down(payload):
+    def down(payload, timeout):
         raise RuntimeError("HTTP 502 from http://analyst: the model declined")
     patch("request_analysis", down)
     state = {}
@@ -155,7 +191,7 @@ def test_a_failing_analyst_never_holds_up_the_report(telegram, cfg, worker_with_
 def test_without_the_service_nothing_changes(telegram, cfg, worker_with_history, patch):
     patch("ANALYST_URL", "")
 
-    def never(payload):
+    def never(payload, timeout):
         raise AssertionError("the analyst shouldn't be asked")
     patch("request_analysis", never)
     run([user("1")], cfg, {})

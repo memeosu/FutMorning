@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from .config import BOT_API
 from .net import http
+from .privacy import hide_chats
 
 
 def api(path, payload=None):
@@ -19,6 +20,7 @@ def api(path, payload=None):
 
 def load_users():
     users = api("/api/users")["users"]
+    hide_chats(u["chat_id"] for u in users)  # before anything about them is printed
     for u in users:
         u["chat_id"] = str(u["chat_id"])
         u["zone"] = ZoneInfo(u["tz"])

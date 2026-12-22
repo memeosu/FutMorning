@@ -1,17 +1,20 @@
-"""Command line: python bot.py [--date] [--match] [--chat] [--refresh-images] [--dry-run]."""
+"""Command line: python bot.py [--date] [--match] [--chat] [--refresh-images] [--backfill] [--dry-run]."""
 import argparse
 import os
 import sys
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import date, datetime, timedelta, timezone
 from html import escape
 
 from .config import BOT_API, DELIVER_FOR, SAME_MATCH, VIDEO_WAIT, WINDOW_GRACE, load_config
-from .delivery import build_match, card_order, deliver, send_digest
+from .delivery import build_match, card_order, deliver, deliver_analyses, send_digest
 from .highlights import load_channels, save_channels, save_usage
+from .history import backfill, save_built
 from .ledger import Ledger
 from .matches import find_matches
 from .pictures import refresh_images
 from .primary import primary_match
+from .privacy import SafeStream, hide_chats
 from .schedule import delivering, due, in_window, window
 from .store import load_state, load_users, save_state
 from .telegram import redact, save_messages, tg_send
@@ -28,6 +31,8 @@ def main():
     ap.add_argument("--chat", help="only this chat id")
     ap.add_argument("--refresh-images", action="store_true",
                     help="only redraw the /next and /table pictures whose data changed")
+    ap.add_argument("--backfill", action="store_true",
+                    help="only add the followed teams' finished matches to the match history (60 a run)")
     args = ap.parse_args()
     testing = bool(args.date)
     now = datetime.now(timezone.utc)
@@ -43,6 +48,9 @@ def main():
             raise RuntimeError(f"chat {only} isn't an approved user")
     if args.refresh_images:
         refresh_images(users, cfg, args.dry_run)
+        return
+    if args.backfill:
+        backfill(users, args.dry_run)
         return
     state = {} if testing else load_state()
     ledger = Ledger(offline=True) if testing else Ledger.load()
@@ -115,6 +123,9 @@ def main():
         built = [x for _, x in sorted(zip(keys, built), key=lambda kx: kx[0])]
         try:
             deliver(built, users, cfg, ledger, persist, force, args.dry_run)
+            if not testing and not args.dry_run:
+                save_built(built)
+            deliver_analyses(built, users, ledger, persist, force, args.dry_run)
         except Exception as e:
             errors.append(f"delivery: {type(e).__name__}: {e}")
             print(f"ERROR {errors[-1]}", file=sys.stderr)
@@ -135,7 +146,14 @@ def main():
 
 def run():
     """main(), and if it fails, a ⚠️ message to the owner and a failed (red) GitHub run,
-    which GitHub emails about: the bot never fails silently."""
+    which GitHub emails about: the bot never fails silently.
+    The logs are public, so nothing printed shows a chat id."""
+    hide_chats(filter(None, (os.getenv("TELEGRAM_CHAT_ID"), os.getenv("CHAT"))))
+    with redirect_stdout(SafeStream(sys.stdout)), redirect_stderr(SafeStream(sys.stderr)):
+        _run()
+
+
+def _run():
     try:
         main()
     except Exception as e:

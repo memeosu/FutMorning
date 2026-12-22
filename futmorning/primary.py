@@ -94,8 +94,8 @@ def from_primary(d, followed_ids):
     short, long_ = reason.get("short", ""), reason.get("long", "").lower()
     events = (((d.get("content") or {}).get("matchFacts") or {}).get("events") or {}).get("events") or []
 
-    pens = None
-    for e in events:
+    pens = tuple(reason["penalties"]) if len(reason.get("penalties") or []) == 2 else None
+    for e in events:  # where the shootout is in the match events (it's a list of its own on newer pages)
         if e.get("isPenaltyShootoutEvent") and e.get("penShootoutScore"):
             pens = tuple(e["penShootoutScore"])
     status_code = ("PEN" if pens or "pen" in long_ or short.lower() in ("pen", "ap")

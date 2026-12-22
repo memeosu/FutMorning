@@ -44,6 +44,7 @@ class FakeWorker:
 
     def __init__(self, queue=True):
         self.rows, self.jobs, self.has_queue = {}, [], queue
+        self.analyses, self.old = [], False  # old: a Worker from before /api/analyses
 
     def __call__(self, path, payload=None):
         if path == "/api/deliveries/claim":
@@ -63,6 +64,11 @@ class FakeWorker:
                 for st in j["steps"]:
                     self.rows[(st["match"], j["chat"], st["kind"], st["item"])] = "queued"
             return {"queued": len(payload["jobs"])}
+        if path == "/api/analyses":
+            if self.old:
+                raise RuntimeError("HTTP 404 from https://worker: not found")
+            self.analyses.append(payload)
+            return {"ok": True}
         raise AssertionError(f"unexpected API call {path}")
 
     def status(self, chat, kind="report"):

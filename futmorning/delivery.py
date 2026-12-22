@@ -10,6 +10,7 @@ from .config import HIGHLIGHT_WAIT
 from .highlights import find_youtube
 from .net import get_json
 from .primary import from_primary, primary_match
+from .privacy import chat_code
 from .report import build_report, next_text, report_caption, result_emoji, score_line, youtube_text
 from .store import state_entry
 from .telegram import album_calls, multipart, redact, send_album, send_video, text_calls, tg_call, tg_send, video_calls
@@ -108,11 +109,6 @@ def steps_for(u, c, b, cfg, cache, ledger, force):
         lk = b["fallback_link"]()
         return link_step(lk) if lk else None
 
-    if b.get("analysis") and m.get("raw"):  # the tactical breakdown, read from the user's side
-        text = b["analysis"].get(str(analysis.focus_of(m, u)))
-        if text and (force or not ledger.has(key, chat, "analysis")):
-            steps.append(Step(key, "analysis", "", "tactical breakdown", lambda: text_calls(chat, text),
-                              lambda dry: tg_send(text, chat, dry)))
     if link and (force or not ledger.has(key, chat, "link")):
         steps.append(link_step(link))
     sent = set() if force else ledger.videos(key, chat)
@@ -137,6 +133,7 @@ def process(c, recipients, cfg, state, ledger, persist, force, dry):
     b = build_match(c, recipients, cfg, state, ledger, force)
     if b:
         deliver([(c, recipients, b)], recipients, cfg, ledger, persist, force, dry)
+        deliver_analyses([(c, recipients, b)], recipients, ledger, persist, force, dry)
 
 
 def build_match(c, recipients, cfg, state, ledger, force):
@@ -182,11 +179,6 @@ def build_match(c, recipients, cfg, state, ledger, force):
     if not videos and not link:
         print(f"{label}: no video or highlights link yet")
 
-    breakdowns = {}
-    if analysis.enabled() and m.get("raw"):
-        wanted = {analysis.focus_of(m, u) for u in recipients if force or not ledger.has(c["key"], u["chat_id"], "analysis")}
-        breakdowns = analysis.analyses_for(m, c, st, sorted(wanted, key=str))
-
     looked = []
 
     def fallback_link():  # for a video that turns out not to be sendable (e.g. region-restricted)
@@ -198,17 +190,53 @@ def build_match(c, recipients, cfg, state, ledger, force):
                 looked.append(None)
         return looked[0]
 
-    return {"m": m, "st": st, "videos": videos, "link": link, "label": label, "fallback_link": fallback_link,
-            "analysis": breakdowns}
+    return {"m": m, "st": st, "videos": videos, "link": link, "label": label, "fallback_link": fallback_link}
 
 
 def deliver(built, users, cfg, ledger, persist, force, dry):
     """Each user's steps across every built match, in card order. A user whose steps all
     have file ids (or are text) goes to the Worker's queue; one with something still to
     upload is sent from here, which gives the next users of the same card its file ids."""
-    cache, queued = {}, []
-    for u in users:
-        steps = [s for c, rec, b in built if u in rec for s in steps_for(u, c, b, cfg, cache, ledger, force)]
+    cache = {}
+    send_steps(((u, [s for c, rec, b in built if u in rec for s in steps_for(u, c, b, cfg, cache, ledger, force)])
+                for u in users), ledger, persist, force, dry)
+
+
+def deliver_analyses(built, users, ledger, persist, force, dry):
+    """The tactical breakdowns, after everything else: writing one takes a minute or more,
+    and the cards shouldn't wait for it. Only for chats that have the match's report."""
+    if not analysis.enabled():
+        return
+    jobs, plan = [], {}
+    for c, rec, b in built:
+        m = b["m"]
+        if not m.get("raw"):
+            continue
+        sides = set()
+        for u in rec:
+            if ledger.has(c["key"], u["chat_id"], "report") and (force or not ledger.has(c["key"], u["chat_id"], "analysis")):
+                focus = analysis.focus_of(m, u)
+                sides.add(focus)
+                plan.setdefault(u["chat_id"], []).append((c["key"], b["st"], str(focus)))
+        if sides:
+            jobs.append((m, c, b["st"], sorted(sides, key=str)))
+    analysis.analyse_matches(jobs, record=not ledger.offline)
+    persist()  # kept, so a later run doesn't pay for them again
+
+    def steps(u):
+        chat = u["chat_id"]
+        texts = [(key, st["analysis"].get(focus)) for key, st, focus in plan.get(chat, [])]
+        return [Step(key, "analysis", "", "tactical breakdown", lambda t=t: text_calls(chat, t),
+                     lambda dry, t=t: tg_send(t, chat, dry)) for key, t in texts if t]
+
+    send_steps(((u, steps(u)) for u in users), ledger, persist, force, dry)
+
+
+def send_steps(per_user, ledger, persist, force, dry):
+    """per_user: (user, steps) pairs, one at a time: what one user's upload gives (file ids)
+    decides whether the next one's steps can be queued."""
+    queued = []
+    for u, steps in per_user:
         if not steps:
             continue
         if not ledger.offline:
@@ -327,7 +355,7 @@ def send_digest(u, items, cfg, dry):
         return
     if dry:
         Path("preview").mkdir(exist_ok=True)
-        path = Path("preview") / f"digest-{u['chat_id']}.png"
+        path = Path("preview") / f"digest-{chat_code(u['chat_id'])}.png"
         path.write_bytes(png)
         print(f"[dry run] digest for {u['chat_id']}: {path} ({len(png) // 1024} KB)\n{caption}\n" + "-" * 40)
         return

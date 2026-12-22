@@ -20,6 +20,6 @@ testpaths = ["tests"]
 include = ["futmorning/*", "bot.py"]
 
 [tool.coverage.report]
-fail_under = 78
+fail_under = 82
 show_missing = true
 skip_covered = true

@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .primary import primary_team
+from .privacy import chat_code
 from .schedule import has_window, in_window
 from .store import api
 from .util import parse_time, short_team, val
@@ -176,7 +177,7 @@ def refresh_images(users, cfg, dry):
             drawn += 1
             if dry:
                 Path("preview").mkdir(exist_ok=True)
-                path = Path("preview") / (key.replace(":", "-") + ".png")
+                path = Path("preview") / (key.replace(u["chat_id"], chat_code(u["chat_id"])).replace(":", "-") + ".png")
                 path.write_bytes(png)
                 print(f"[dry run] picture {key}: {path} ({len(png) // 1024} KB) sig {sig[:60]}")
                 continue

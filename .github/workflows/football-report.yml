@@ -22,6 +22,10 @@ on:
         description: "Only redraw the /next and /table pictures (the Worker starts this daily)"
         type: boolean
         default: false
+      backfill:
+        description: "Only add the followed teams' finished matches to the match history (60 a run; run again for more)"
+        type: boolean
+        default: false
       dry_run:
         description: "Print to the log instead of sending to Telegram"
         type: boolean
@@ -45,8 +49,14 @@ jobs:
     # The staging environment's secrets and variables (its bot token, Worker URL and key)
     # replace the repository's; "production" has none of its own, so the repository's are used.
     environment: ${{ inputs.target == 'staging' && 'staging' || 'production' }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
+      - name: Hide the chat id
+        # the logs are public, and each later step's log starts by listing its variables
+        run: |
+          chat=$(jq -r '.inputs.chat // empty' "$GITHUB_EVENT_PATH")
+          if [ -n "$chat" ]; then echo "::add-mask::$chat"; fi
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
@@ -62,6 +72,43 @@ jobs:
           # not in the repo: written from the secret (base64 of sources.py) when it's set
           if [ -n "$VIDEO_SOURCES" ]; then echo "$VIDEO_SOURCES" | base64 -d > sources.py; fi
 
+      # The match analyst (analyst/) runs beside the bot for this run only, with a key made up
+      # for it. Without a DEEPSEEK_API_KEY secret, with an analyst hosted elsewhere (the
+      # ANALYST_URL variable), or if it won't start, the report goes out as before.
+      - name: Analyst packages
+        if: ${{ !inputs.refresh && !inputs.backfill && !vars.ANALYST_URL }}
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip-analyst   # made only when the next step installs them
+          key: analyst-${{ hashFiles('analyst/requirements.txt') }}
+
+      - name: Match analyst
+        if: ${{ !inputs.refresh && !inputs.backfill && !vars.ANALYST_URL }}
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          MODEL: ${{ vars.ANALYST_MODEL }}   # optional: another model
+        run: |
+          if [ -z "$DEEPSEEK_API_KEY" ]; then echo "no DEEPSEEK_API_KEY secret: no breakdowns"; exit 0; fi
+          python -m venv "$RUNNER_TEMP/analyst"
+          "$RUNNER_TEMP/analyst/bin/pip" install --quiet --cache-dir ~/.cache/pip-analyst -r analyst/requirements.txt
+          export ANALYST_API_KEY=$(openssl rand -hex 32)
+          echo "::add-mask::$ANALYST_API_KEY"
+          if [ -n "$MODEL" ]; then export ANALYST_MODEL="$MODEL"; fi
+          cd analyst
+          PORT=8000 nohup "$RUNNER_TEMP/analyst/bin/python" -m match_analyst.app > "$RUNNER_TEMP/analyst.log" 2>&1 &
+          for _ in $(seq 60); do
+            if curl -fs -o /dev/null http://127.0.0.1:8000/readyz; then
+              echo "ANALYST_URL=http://127.0.0.1:8000" >> "$GITHUB_ENV"
+              echo "ANALYST_API_KEY=$ANALYST_API_KEY" >> "$GITHUB_ENV"
+              echo "ready"; exit 0
+            fi
+            sleep 1
+          done
+          echo "::warning::the match analyst didn't start: no breakdowns in this run"
+          tail -20 "$RUNNER_TEMP/analyst.log"
+
       - name: Run bot
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -70,13 +117,14 @@ jobs:
           BOT_API_URL: ${{ vars.BOT_API_URL }}
           BOT_API_KEY: ${{ secrets.BOT_API_KEY }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}   # optional: finds each club's official channel
-          ANALYST_URL: ${{ vars.ANALYST_URL }}               # optional: the match analyst, if it's reachable from here
-          ANALYST_API_KEY: ${{ secrets.ANALYST_API_KEY }}
+          ANALYST_URL: ${{ vars.ANALYST_URL || env.ANALYST_URL }}   # optional: hosted elsewhere, or started above
+          ANALYST_API_KEY: ${{ vars.ANALYST_URL && secrets.ANALYST_API_KEY || env.ANALYST_API_KEY }}
           MATCH: ${{ inputs.match }}
           CHAT: ${{ inputs.chat }}
           DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
           REFRESH: ${{ inputs.refresh && '--refresh-images' || '' }}
-        run: python bot.py ${DATE:+--date "$DATE"} ${MATCH:+--match "$MATCH"} ${CHAT:+--chat "$CHAT"} $REFRESH $DRY_RUN
+          BACKFILL: ${{ inputs.backfill && '--backfill' || '' }}
+        run: python bot.py ${DATE:+--date "$DATE"} ${MATCH:+--match "$MATCH"} ${CHAT:+--chat "$CHAT"} $REFRESH $BACKFILL $DRY_RUN
 
       - name: Keep dry-run images
         if: inputs.dry_run

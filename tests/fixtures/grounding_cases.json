@@ -1,0 +1,435 @@
+[
+ {
+  "name": "exact numbers",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "Barcelona had 1.88 xG to 0.93 and completed 512 passes.",
+  "unsupported": []
+ },
+ {
+  "name": "a decimal rounded to the precision written",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "Barcelona's xG was 1.9.",
+  "unsupported": []
+ },
+ {
+  "name": "a decimal rounded the wrong way",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "Barcelona's xG was 1.8.",
+  "unsupported": [
+   "1.8"
+  ]
+ },
+ {
+  "name": "more precise than the evidence",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "Pedri was rated 8.43.",
+  "unsupported": [
+   "8.43"
+  ]
+ },
+ {
+  "name": "an invented percentage",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "Madrid won 58% of the duels.",
+  "unsupported": [
+   "58%"
+  ]
+ },
+ {
+  "name": "a percentage in words",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "Barcelona had 56 per cent of the ball.",
+  "unsupported": []
+ },
+ {
+  "name": "a percentage needs a percentage, not a count",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "Barcelona completed 512% of them.",
+  "unsupported": [
+   "512%"
+  ]
+ },
+ {
+  "name": "an integer may be a percentage's size",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "Possession was 56-44 to Barcelona.",
+  "unsupported": []
+ },
+ {
+  "name": "an integer isn't a rounding of a decimal",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "Barcelona made nearly 9 xG.",
+  "unsupported": [
+   "9"
+  ]
+ },
+ {
+  "name": "a decimal isn't an integer in the evidence",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "Madrid's xG was 1.0.",
+  "unsupported": [
+   "1.0"
+  ]
+ },
+ {
+  "name": "a derived number",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "Barcelona completed 122 more passes.",
+  "unsupported": [
+   "122"
+  ]
+ },
+ {
+  "name": "scoreline with an en dash",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "Barcelona won 2–1.",
+  "unsupported": []
+ },
+ {
+  "name": "a scoreline that isn't there",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "It ended 7-1.",
+  "unsupported": [
+   "7"
+  ]
+ },
+ {
+  "name": "formation",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "Madrid's 4-3-3 lost to a 4-2-3-1.",
+  "unsupported": []
+ },
+ {
+  "name": "a range from the timeline",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "Between 45 and 60 minutes Madrid had 0.32 xG.",
+  "unsupported": []
+ },
+ {
+  "name": "an ordinal minute",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "Valverde went in the 70th minute.",
+  "unsupported": []
+ },
+ {
+  "name": "an ordinal minute that isn't there",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "Valverde went in the 68th minute.",
+  "unsupported": [
+   "68"
+  ]
+ },
+ {
+  "name": "half and full time need no evidence",
+  "evidence": [
+   "Match: A 0-0 B"
+  ],
+  "text": "Over 90 minutes they were level; the first 45 minutes were flat.",
+  "unsupported": []
+ },
+ {
+  "name": "45 and 90 are ordinary numbers elsewhere",
+  "evidence": [
+   "Match: A 0-0 B"
+  ],
+  "text": "They won 90 duels.",
+  "unsupported": [
+   "90"
+  ]
+ },
+ {
+  "name": "ten men after a red card",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "Down to 10 men, Madrid sat back.",
+  "unsupported": []
+ },
+ {
+  "name": "ten men without a red card",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4"
+  ],
+  "text": "Down to 10 men, Madrid sat back.",
+  "unsupported": [
+   "10"
+  ]
+ },
+ {
+  "name": "a rating out of 10",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "Pedri's 8.4 out of 10 was the best.",
+  "unsupported": []
+ },
+ {
+  "name": "digits inside a name",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "The U21 side watched.",
+  "unsupported": []
+ },
+ {
+  "name": "each number once, in order",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "It was 77%, then 5.5, then 77% again.",
+  "unsupported": [
+   "77%",
+   "5.5"
+  ]
+ },
+ {
+  "name": "a decimal at the end of a sentence",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "Madrid's xG was 0.93. Barcelona's was 1.88.",
+  "unsupported": []
+ },
+ {
+  "name": "a unit straight after",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "A 1.88xG night, 56% of it.",
+  "unsupported": []
+ },
+ {
+  "name": "no evidence at all",
+  "evidence": [],
+  "text": "They had 3 shots.",
+  "unsupported": [
+   "3"
+  ]
+ },
+ {
+  "name": "no numbers",
+  "evidence": [
+   "Match: Real Madrid 1-2 Barcelona",
+   "Formations: Real Madrid 4-3-3, Barcelona 4-2-3-1",
+   "Ball possession | 44% | 56%",
+   "Expected goals (xG) | 0.93 | 1.88",
+   "Accurate passes | 390 (84%) | 512 (89%)",
+   "45-60': 0.32 (1) v 0.00 (0) => 0.81 v 0.05",
+   "Pedri 8.4",
+   "70' red: Fede Valverde (second yellow)"
+  ],
+  "text": "Barcelona took the midfield.",
+  "unsupported": []
+ },
+ {
+  "name": "a date is its year, not two small numbers",
+  "evidence": [
+   "LaLiga · 2026-11-29"
+  ],
+  "text": "In 2026 they had 29 shots.",
+  "unsupported": [
+   "29"
+  ]
+ }
+]
