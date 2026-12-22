@@ -40,6 +40,14 @@ test("a send is claimed once: a second claim is refused until it's marked failed
   assert.deepEqual(await post("/api/deliveries/claim", { ...d, force: true }), { claimed: true }); // /report
 });
 
+test("the tactical breakdown is a kind of its own", async () => {
+  const d = { match: KEY, chat: "42", kind: "analysis" };
+  assert.deepEqual(await post("/api/deliveries/claim", d), { claimed: true });
+  await post("/api/deliveries/done", { ...d, ok: true });
+  assert.equal(await status("42", "analysis"), "sent");
+  assert.equal(await status("42"), null); // the report is still to send
+});
+
 test("bad rows are refused", async () => {
   for (const d of [{ match: "nope", chat: "1", kind: "report" }, { match: KEY, chat: "x", kind: "report" }, { match: KEY, chat: "1", kind: "spam" }]) {
     const r = await worker.fetch(new Request("https://bot.example/api/deliveries/claim", {

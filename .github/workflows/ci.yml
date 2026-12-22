@@ -1,7 +1,7 @@
 name: CI
 
-# Every pull request and every push to main: lint and test the bot and the Worker,
-# and check the Worker still bundles. Nothing is sent or deployed. About a minute.
+# Every pull request and every push to main: lint and test the bot, the analyst and the
+# Worker, check the Worker still bundles and the analyst's image builds. Nothing is sent or deployed.
 on:
   pull_request:
   push:
@@ -31,6 +31,33 @@ jobs:
       - run: coverage run -m pytest -q
       - name: Coverage (fails below the floor in pyproject.toml)
         run: coverage report
+
+  analyst:
+    name: Analyst (Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: analyst
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"   # as its image
+          cache: pip
+          cache-dependency-path: analyst/requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: coverage run -m pytest -q   # a scripted model: no API calls
+      - name: Coverage (fails below the floor in analyst/pyproject.toml)
+        run: coverage report
+
+  image:
+    name: Analyst image (build only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t futmorning-analyst analyst/
 
   worker:
     name: Worker (JavaScript)

@@ -1,0 +1,214 @@
+{
+ "focus_team_id": 8633,
+ "match": {
+  "match_id": "4002",
+  "league": "LaLiga",
+  "round": "Round 14",
+  "kickoff": "2026-11-29T20:00:00+00:00",
+  "status": "FT",
+  "pens": null,
+  "home": {
+   "id": 8633,
+   "name": "Real Madrid",
+   "score": 2,
+   "formation": "4-3-3"
+  },
+  "away": {
+   "id": 8634,
+   "name": "Barcelona",
+   "score": 1,
+   "formation": "4-3-3"
+  },
+  "events": [
+   {
+    "kind": "goal",
+    "minute": "12'",
+    "side": "home",
+    "player": "Vinícius Júnior",
+    "detail": ""
+   },
+   {
+    "kind": "goal",
+    "minute": "45+2'",
+    "side": "home",
+    "player": "Ronald Araújo",
+    "detail": "own goal"
+   },
+   {
+    "kind": "red",
+    "minute": "60'",
+    "side": "away",
+    "player": "Gavi",
+    "detail": ""
+   },
+   {
+    "kind": "red",
+    "minute": "70'",
+    "side": "home",
+    "player": "Fede Valverde",
+    "detail": "second yellow"
+   },
+   {
+    "kind": "var",
+    "minute": "75'",
+    "side": "away",
+    "player": "Lamine Yamal",
+    "detail": "Penalty confirmed"
+   },
+   {
+    "kind": "goal",
+    "minute": "77'",
+    "side": "away",
+    "player": "Robert Lewandowski",
+    "detail": "penalty"
+   },
+   {
+    "kind": "miss",
+    "minute": "88'",
+    "side": "home",
+    "player": "Kylian Mbappé",
+    "detail": ""
+   },
+   {
+    "kind": "sub",
+    "minute": "46'",
+    "side": "away",
+    "player": "Pedri",
+    "detail": "for Gavi"
+   }
+  ],
+  "stats": {
+   "All": [
+    {
+     "key": "BallPossesion",
+     "title": "BallPossesion",
+     "home": "55",
+     "away": "45"
+    },
+    {
+     "key": "expected_goals",
+     "title": "expected_goals",
+     "home": "1.84",
+     "away": "0.92"
+    },
+    {
+     "key": "total_shots",
+     "title": "total_shots",
+     "home": "14",
+     "away": "9"
+    },
+    {
+     "key": "ShotsOnTarget",
+     "title": "ShotsOnTarget",
+     "home": "6",
+     "away": "3"
+    },
+    {
+     "key": "big_chance",
+     "title": "big_chance",
+     "home": "3",
+     "away": "1"
+    },
+    {
+     "key": "accurate_passes",
+     "title": "accurate_passes",
+     "home": "480 (88%)",
+     "away": "402 (85%)"
+    },
+    {
+     "key": "corners",
+     "title": "corners",
+     "home": "5",
+     "away": "2"
+    },
+    {
+     "key": "fouls",
+     "title": "fouls",
+     "home": "11",
+     "away": "15"
+    },
+    {
+     "key": "yellow_cards",
+     "title": "yellow_cards",
+     "home": "2",
+     "away": "4"
+    },
+    {
+     "key": "red_cards",
+     "title": "red_cards",
+     "home": "1",
+     "away": "1"
+    }
+   ],
+   "FirstHalf": [
+    {
+     "key": "duel_won",
+     "title": "Duels won",
+     "home": "29",
+     "away": "21"
+    }
+   ]
+  },
+  "shots": [
+   {
+    "minute": 12,
+    "side": "home",
+    "xg": 0.41,
+    "result": "Goal",
+    "player": "Vinícius Júnior",
+    "situation": "OpenPlay"
+   },
+   {
+    "minute": 93,
+    "side": "away",
+    "xg": 0.76,
+    "result": "Miss",
+    "player": "Lewandowski",
+    "situation": ""
+   }
+  ],
+  "head_to_head": [
+   {
+    "date": "2026-04-12T19:00:00Z",
+    "home": "Barcelona",
+    "away": "Real Madrid",
+    "score": "2 - 2",
+    "competition": "LaLiga"
+   }
+  ],
+  "ratings": {
+   "home": [
+    [
+     "Vinícius Júnior",
+     8.9
+    ],
+    [
+     "Jude Bellingham",
+     7.6
+    ]
+   ],
+   "away": [
+    [
+     "Lamine Yamal",
+     7.9
+    ],
+    [
+     "Pedri",
+     7.0
+    ],
+    [
+     "Raphinha",
+     6.4
+    ],
+    [
+     "Gavi",
+     4.8
+    ]
+   ]
+  },
+  "player_of_match": [
+   "Vinícius Júnior",
+   8.9
+  ]
+ }
+}
