@@ -24,7 +24,7 @@ is already covered by `worker/test/miniapp.test.js`.
 
 - Every PR (exists today): ruff, pytest, ESLint, Worker tests, both bundles.
 - Coverage floors (a ratchet): CI fails if coverage drops below the floor.
-  - Bot: line coverage, `fail_under` in `pyproject.toml` (78).
+  - Bot: line coverage, `fail_under` in `pyproject.toml` (82).
   - Worker: lines, branches and functions, `--test-coverage-*` in `worker/package.json`'s
     `test:coverage` (91, 81, 81), test files left out.
   - When a change raises coverage, raise the floor to the new whole number in the same change;

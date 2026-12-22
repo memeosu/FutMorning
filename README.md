@@ -15,11 +15,11 @@ Each person follows their own teams and gets **every match of them, as soon as i
 0. **Results digest**, when two or more of your matches finished since the last run: one picture of every result, grouped by league in your team order, with WIN/DRAW/LOSS, kickoff time and player of the match. The full cards below follow the same order.
 1. **Match card image**: league-coloured stripe, logos in a glow of each club's colour, score, scorers/red cards/VAR, team stats with comparison bars in the clubs' colours (xG, big chances, shots, passes...), player of the match, next match
 2. **Lineups image**: both teams on a pitch in formation with photos, colour-coded player ratings, goal/assist/card/sub icons, and the substitutes
-3. **Tactical breakdown**, when the [match analyst](#match-analyst) is set up: why the match went the way it did, from your side ("why Madrid lost the midfield"), each point backed by a number
-4. **Highlights video** played right in Telegram, where one is available, shrunk under Telegram's 50 MB limit when needed
-5. **YouTube highlights link** when there's no video for that match. It works for any team you follow: the link comes from the club's own channel, or the league's (Premier League, Serie A...)
+3. **Highlights video** played right in Telegram, where one is available, shrunk under Telegram's 50 MB limit when needed
+4. **YouTube highlights link** when there's no video for that match. It works for any team you follow: the link comes from the club's own channel, or the league's (Premier League, Serie A...)
+5. **Tactical breakdown** a few minutes later, when the [match analyst](#match-analyst) is on: why the match went the way it did, from your side, with every number checked against the match data
 
-Commands like `/next`, `/last` and `/table` answer at any time; `/next` and `/table` answer with pictures (below), and `/settings` changes your teams and the optional time window with buttons. Everything is free and runs in the cloud, so your PC can be off. Each person's chat is cleared once a day (06:55 their time) of the previous day's reports.
+You can also [ask questions](#questions-and-match-history) about your teams' matches. Commands like `/next`, `/last` and `/table` answer at any time; `/next` and `/table` answer with pictures (below), and `/settings` changes your teams and the optional time window with buttons. Everything is free and runs in the cloud, so your PC can be off. Each person's chat is cleared once a day (06:55 their time) of the previous day's reports.
 
 ## How it works
 
@@ -30,7 +30,7 @@ Commands like `/next`, `/last` and `/table` answer at any time; `/next` and `/ta
 | `analyst/` | Inside the GitHub run, or any container host | The [match analyst](#match-analyst): writes the tactical breakdown. Optional |
 | `settings.json` | This repo | Shared settings (below) |
 
-The Worker checks every hour. It starts the workflow only when a followed team's match has finished (from full time until 12 hours after kickoff; with a time window, only kickoffs inside it, until 5 hours after it closes) and someone still lacks its report or video/link. Days without a match use no GitHub minutes at all. Each match is built once; each card and video is uploaded to Telegram once and sent to every other follower by its Telegram file id, so more friends cost almost nothing.
+The Worker checks every hour. It keeps each followed team's fixtures, so it only loads the pages of teams whose match may just have ended. It starts the workflow only when a followed team's match has finished (from full time until 12 hours after kickoff; with a time window, only kickoffs inside it, until 5 hours after it closes) and someone still lacks its report or video/link. Days without a match use no GitHub minutes at all. Each match is built once; each card and video is uploaded to Telegram once and sent to every other follower by its Telegram file id, so more friends cost almost nothing.
 
 Nothing is sent twice. Every send is a row in the `deliveries` table, one per match, chat and kind (report, link, video): it's claimed before it goes out and marked sent or failed after, so a retried or overlapping run skips what's already gone. Followers whose messages need no upload are handed to the Worker's delivery queue (Cloudflare Queues, free), one job per person with their messages in order. The queue sends them within seconds, waits and retries when Telegram says to slow down, and after 5 failed tries puts the job on a dead-letter queue, which marks it failed (the next run tries again) and tells you.
 
@@ -41,9 +41,11 @@ Nothing is sent twice. Every send is a row in the `deliveries` table, one per ma
 
 If a data source fails, a ⚠️ message with the error is sent to you.
 
+The repository is public, so its run logs are too: a chat id shows there only as a code (`futmorning/privacy.py`).
+
 ## Match analyst
 
-The card shows what happened; the breakdown says why. `analyst/` is a small service with a [LangGraph](https://langchain-ai.github.io/langgraph/) agent inside: the bot sends it a finished match's stats and events over REST, and it sends back a headline, three to five points and a verdict, which the bot sends after the match card.
+The card shows what happened; the breakdown says why. `analyst/` is a small service with a [LangGraph](https://langchain-ai.github.io/langgraph/) agent inside: the bot sends it a finished match's stats and events over REST, and it sends back a headline, a few points and a verdict. The cards and highlights go out first, so nobody waits for it.
 
 The agent starts from the plain facts (score, goals, red cards, the headline numbers, whose side the reader is on), then digs with its tools until it has a story the numbers back up:
 
@@ -57,7 +59,33 @@ The agent starts from the plain facts (score, goals, red cards, the headline num
 
 It hands in with a `submit_analysis` tool, so the answer always has the same shape. After six rounds of tool calls it's told to hand in; a model that still doesn't is stopped there.
 
-Each match is analysed once per side that someone follows, and the answer is kept in the match's state, so later runs don't pay for it again. When the analyst is down or slow, everything else goes out as usual. The model is DeepSeek's by default (`ANALYST_MODEL`, any LangChain `provider:model`). Each report run starts it beside the bot. Without `ANALYST_URL` set, the bot works as before.
+**Every number is checked.** Code, not another model, looks for each number of the breakdown in what the tools returned (`analyst/match_analyst/grounding.py`). If one isn't there the agent gets the list back and hands in again, once. A point that still has one is dropped, and with fewer than two points left nothing is sent. The check has limits: it notices most wrong decimals and percentages, but a wrong small whole number usually gets through because that number is somewhere in the data anyway, and it can't tell that a real number was given the wrong meaning. [analyst/eval](analyst/eval/README.md) measures this on 64 real matches, and compares two models.
+
+Each match is analysed once per side that someone follows, and the answer is kept in the match's state, so later runs don't pay for it again. The report run starts the analyst beside the bot, so there's nothing to host: add a `DEEPSEEK_API_KEY` secret to the repository and it's on. Without it, or if the analyst fails, everything else goes out as usual. `ANALYST_MODEL` (a repository variable, any LangChain `provider:model`) picks another model; `ANALYST_URL` and an `ANALYST_API_KEY` secret point the bot at an analyst hosted elsewhere (`docker build analyst/`).
+
+## Questions and match history
+
+Every match a run builds is kept in the Worker's database: the score, the goals and 21 team stats for each side. `/ask how has our xG changed since October?` (or just the question, ending in a question mark) answers from it.
+
+A language model picks the lookups and writes the answer, but it only gets these read-only tools, and nothing about you except the teams you follow:
+
+| Tool | Gives |
+|---|---|
+| `find_teams` | Which teams and dates are stored |
+| `team_results` | Results and the won/drawn/lost record, by opponent, dates or competition, or the highest of a stat |
+| `stat_trend` | A stat by month or match, for and against |
+| `match_details` | One match: goals and every stat |
+| `compare_teams` | Two teams' averages over the same period |
+
+Averages come from the database, not the model, and the same number check as the analyst's runs on the answer: a number that isn't in the tool results sends it back once, and if it's still there the message says so. Answers are worked out on the delivery queue, because Telegram wants its webhook answered at once. It needs the Worker secret `DEEPSEEK_API_KEY`.
+
+The history starts with the first run after an update. To add the season so far: Actions → "Football report" → Run workflow with `backfill` ticked (60 matches a run; run it again for the rest).
+
+**From an MCP client.** The same five tools are an [MCP](https://modelcontextprotocol.io) server at `https://<your worker>/mcp` (Streamable HTTP). Set a long random `MCP_API_KEY` as a Worker secret and send it as `Authorization: Bearer <key>`; without the secret the address answers 404.
+
+## Status page
+
+`https://<your worker>/status` is public and shows the last 30 days: the median and 95th-percentile time from full time to the report, the share of messages delivered, repeat sends the ledger stopped, and what an analysis costs (`/status.json` has the same as data). The times come from the source's full-time clock and the ledger's first send. Reports asked for with `/report` later than 12 hours after kickoff, and matches from before someone joined, are left out. Totals only: nothing about anyone in particular.
 
 ## Pictures for /next and /table
 
@@ -90,6 +118,7 @@ A club with no official channel found is looked up again after 30 days.
 | `/settings` | Your teams with ⬆️ (reorder: the first leads your digest and tables) and ✖️ (asks before dropping), every match or a time window, and shortcuts to `/next`, `/table` and `/report` |
 | `/clear` | Asks, then deletes the bot's messages and your commands from the last 48 hours (also a 🧹 button in `/settings`). Telegram doesn't let bots delete older messages |
 | `/teams` | Your teams and settings |
+| `/ask how has our xG changed?` | An answer from the [stored matches](#questions-and-match-history). A message that ends in a question mark works too |
 | `/report` | Full card + highlights of your latest match now, whichever of your teams played it and whatever time it kicked off (`/report Arsenal` for one team) |
 | `/users` | Only for you: everyone using the bot, with a button to remove each one |
 
@@ -111,14 +140,15 @@ To stop abuse, whatever the mode: bot accounts are ignored, each person can send
 
 | Setting | Default | |
 |---|---|---|
-| `MAX_USERS` | 10 | People in total, you included. Waiting requests count; once full, new people are told it's full |
-| `MAX_SIGNUPS_DAY` | 3 | Open sign-ups a day; more wait for you |
+| `MAX_USERS` | 30 | People in total, you included. Waiting requests count; once full, new people are told it's full |
+| `MAX_SIGNUPS_DAY` | 10 | Open sign-ups a day; more wait for you |
 | `MAX_PER_MINUTE` | 20 | Messages and button presses per person per minute (none for you) |
 | `MAX_TEAMS` | 5 | Teams per friend (no limit for you) |
 | `MAX_REPORTS` | 5 | `/report` requests per friend per day, so nobody can use up the free GitHub minutes |
+| `MAX_ASKS` | 10 | `/ask` questions per friend per day |
 | `SIGNUP` | `open` | The sign-up mode until you change it on the admin page (`open`, `approval` or `closed`) |
 
-Change a number, then run `npx wrangler deploy` in `worker/`.
+30 people is what the free plan's 50 database queries and 50 requests a run have been tested with (`worker/test/scale.test.js`); check that before going higher. Change a number, then run `npx wrangler deploy` in `worker/`.
 
 ## Settings app
 
@@ -168,6 +198,7 @@ Shared by everyone:
    ```powershell
    pwsh -ExecutionPolicy Bypass -File worker\setup.ps1
    ```
+   For `/ask` and MCP, also run `npx wrangler secret put DEEPSEEK_API_KEY` and `npx wrangler secret put MCP_API_KEY` in `worker/`.
    It's safe to run again: it skips what's done, redeploys and reconnects Telegram.
 6. Send `/follow <your team>` to the bot.
 
@@ -193,7 +224,8 @@ For an overview (failed messages, the queue, quotas), open the [admin page](#adm
 ```
 bot.py              entry point for the GitHub run (python bot.py --help)
 futmorning/         the bot, one module per job: primary, backup, highlights, delivery, telegram, pictures, render...
-worker/src/         the Worker: index.js routes requests; commands, onboarding, settings, runs, pictures, db...
+worker/src/         the Worker: index.ts routes requests, api.ts is bot.py's API; runs, deliveries, pictures, db...
+                    history.ts has the stored matches and their tools, ask.ts and mcp.ts offer them, metrics.ts the status page
                     miniapp.js is the Settings app's API, miniapp-page.js its page; vendor/motion.js the bundled Motion
 worker/scripts/     vendor-motion.mjs rebuilds vendor/motion.js
 analyst/            the match analyst: match_analyst/ (schema, tools, graph, app), its tests and Dockerfile
@@ -213,13 +245,16 @@ cd worker && npm ci && npm run lint && npm test
 
 Nothing in the tests touches the network, Telegram or your database: the primary and backup sources and YouTube data come from small hand-written fixtures in `tests/`, and the analyst's tests use a scripted model.
 
+The Worker's core is strict TypeScript; the chat commands and pages are still JavaScript. There's no build step: wrangler bundles the `.ts` files and Node (22.18 or newer) runs the tests straight from them, so `npm run lint` is where types are checked.
+
 Some rules the tests hold the code to:
 
-- **The bot and the Worker compute the same picture fingerprints** (`next_sig`/`table_sig` in `futmorning/pictures.py`, `nextSig`/`tableSig` in `worker/src/pictures.js`). Both are checked against `tests/fixtures/primary_team_8633.sigs.json`. Change one, change the other, then the golden file.
+- **The bot and the Worker compute the same picture fingerprints** (`next_sig`/`table_sig` in `futmorning/pictures.py`, `nextSig`/`tableSig` in `worker/src/pictures.ts`). Both are checked against `tests/fixtures/primary_team_8633.sigs.json`. Change one, change the other, then the golden file.
 - **Nothing is sent twice.** Each match is built once; each chat's progress is saved as soon as something is sent.
+- **The number check is the same in the analyst and the Worker** (`grounding.py`, `grounding.ts`): both are tested on `tests/fixtures/grounding_cases.json`.
 - **`bot.py` keeps every name it has**, because the private video sources module is handed it in `sources.setup()`.
 - **The bot and the analyst agree on the request.** `tests/fixtures/analysis_request.json` is what the bot sends for the fixture match; the analyst's tests read it. Change the payload, then that file.
-- **Database changes are numbered migrations** in `worker/src/db.js`, run once each. Add the next number; never edit one that's been deployed.
+- **Database changes are numbered migrations** in `worker/src/db.ts`, run once each. Add the next number; never edit one that's been deployed.
 
 Try changes on the [staging bot](docs/staging.md) before merging them: `npm run deploy:staging` in `worker/` deploys the Worker, and the staging runs use the branch set in its `GITHUB_REF`.
 
