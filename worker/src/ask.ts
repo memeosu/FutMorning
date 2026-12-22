@@ -16,15 +16,28 @@ import { tally } from "./usage.ts";
 import { esc } from "./util.ts";
 
 export const MAX_QUESTION = 300;
+const RETRY_AFTER = [3e3, 10e3, 25e3]; // ms
 const MAX_ROUNDS = 6; // rounds of lookups before it has to answer
 
 const localDay = (tz: string, now: number) => new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date(now));
 
+// Which model answers: Google's on its free plan if its key is set, else DeepSeek's (paid, cheap).
+// Both speak the same API. ASK_MODEL picks another model of the same provider.
+function provider(env: Env) {
+  if (env.GEMINI_API_KEY) return { url: "https://generativelanguage.googleapis.com/v1beta/openai", key: env.GEMINI_API_KEY, model: "gemini-3.5-flash-lite" };
+  if (env.DEEPSEEK_API_KEY) return { url: "https://api.deepseek.com", key: env.DEEPSEEK_API_KEY, model: "deepseek-flash" };
+  return null;
+}
+
+export const canAsk = (env: Env) => !!provider(env) && !!env.DELIVERIES;
+
+const PRIVACY = "Questions go to Google's free AI plan, and Google may use them to improve its products, so leave out anything personal.";
+
 // The /ask command, and any message that ends in a question mark.
 export async function cmdAsk(env: Env, user: User, question: string, now = Date.now()) {
-  if (!env.DEEPSEEK_API_KEY || !env.DELIVERIES) return send(env, user.chat_id, "Questions aren't switched on for this bot.");
+  if (!env.DELIVERIES || !canAsk(env)) return send(env, user.chat_id, "Questions aren't switched on for this bot.");
   if (!question) {
-    return send(env, user.chat_id, "Ask about your teams' matches, for example:\n<code>/ask how has Real Madrid's xG changed since October?</code>\n<code>/ask who has the better defence, Arsenal or Liverpool?</code>");
+    return send(env, user.chat_id, "Ask about your teams' matches, for example:\n<code>/ask how has Real Madrid's xG changed since October?</code>\n<code>/ask who has the better defence, Arsenal or Liverpool?</code>" + (env.GEMINI_API_KEY ? `\n\n<i>${PRIVACY}</i>` : ""));
   }
   if (question.length > MAX_QUESTION) return send(env, user.chat_id, `That's a long one: keep it under ${MAX_QUESTION} characters.`);
   const max = limits(env).asks, day = localDay(user.tz, now);
@@ -33,6 +46,7 @@ export async function cmdAsk(env: Env, user: User, question: string, now = Date.
     "UPDATE users SET asks_count = CASE WHEN asks_day = ? THEN asks_count + 1 ELSE 1 END, asks_day = ? WHERE chat_id = ? AND (asks_day <> ? OR asks_count < ? OR ?)",
   ).bind(day, day, user.chat_id, day, max, isOwner(env, user.chat_id) ? 1 : 0).run();
   if (!counted.meta.changes) return send(env, user.chat_id, `You've asked today's ${max} questions. Try again tomorrow.`);
+  if (env.GEMINI_API_KEY && !user.asks_day) await send(env, user.chat_id, `<i>${PRIVACY}</i>`); // before their first answer
   await env.DELIVERIES.send({ ask: { chat: user.chat_id, question } }, { contentType: "json" });
   tally("queue_ops");
 }
@@ -80,16 +94,24 @@ The person asking follows: ${teams.join(", ") || "no team yet"}. "We", "us" or "
 - Plain text, no Markdown, at most 90 words. Start with the answer.`;
 
 async function chat(env: Env, messages: Message[], tools: boolean): Promise<Message> {
-  const r = await fetch(`${env.LLM_API || "https://api.deepseek.com"}/chat/completions`, {
+  const p = provider(env)!;
+  const request = () => fetch(`${env.LLM_API || p.url}/chat/completions`, {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${env.DEEPSEEK_API_KEY}` },
+    headers: { "content-type": "application/json", authorization: `Bearer ${p.key}` },
     body: JSON.stringify({
-      model: env.ASK_MODEL || "deepseek-flash", messages, max_tokens: 4000,
+      model: env.ASK_MODEL || p.model, messages, max_tokens: 4000,
       tools: TOOLS.map(({ name, description, parameters }) => ({ type: "function", function: { name, description, parameters } })),
       tool_choice: tools ? "auto" : "none",
     }),
-    signal: AbortSignal.timeout(90e3),
+    signal: AbortSignal.timeout(60e3),
   });
+  let r = await request();
+  // busy, or over the free plan's requests a minute: that passes
+  for (const wait of RETRY_AFTER) {
+    if (r.status !== 429 && r.status !== 503) break;
+    await new Promise((done) => setTimeout(done, wait * Number(env.RETRY_SCALE ?? 1)));
+    r = await request();
+  }
   if (!r.ok) throw new Error(`the model returned ${r.status}: ${(await r.text()).slice(0, 200)}`);
   const c = await r.json<Completion>();
   tally("ask_tokens_in", c.usage?.prompt_tokens ?? 0);

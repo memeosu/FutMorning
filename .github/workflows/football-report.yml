@@ -73,8 +73,8 @@ jobs:
           if [ -n "$VIDEO_SOURCES" ]; then echo "$VIDEO_SOURCES" | base64 -d > sources.py; fi
 
       # The match analyst (analyst/) runs beside the bot for this run only, with a key made up
-      # for it. Without a DEEPSEEK_API_KEY secret, with an analyst hosted elsewhere (the
-      # ANALYST_URL variable), or if it won't start, the report goes out as before.
+      # for it. Without a GEMINI_API_KEY (free) or DEEPSEEK_API_KEY secret, with an analyst
+      # hosted elsewhere (the ANALYST_URL variable), or if it won't start, the report goes out as before.
       - name: Analyst packages
         if: ${{ !inputs.refresh && !inputs.backfill && !vars.ANALYST_URL }}
         uses: actions/cache@v4
@@ -87,10 +87,11 @@ jobs:
         continue-on-error: true
         timeout-minutes: 4
         env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           MODEL: ${{ vars.ANALYST_MODEL }}   # optional: another model
         run: |
-          if [ -z "$DEEPSEEK_API_KEY" ]; then echo "no DEEPSEEK_API_KEY secret: no breakdowns"; exit 0; fi
+          if [ -z "$GEMINI_API_KEY$DEEPSEEK_API_KEY" ]; then echo "no GEMINI_API_KEY or DEEPSEEK_API_KEY secret: no breakdowns"; exit 0; fi
           python -m venv "$RUNNER_TEMP/analyst"
           "$RUNNER_TEMP/analyst/bin/pip" install --quiet --cache-dir ~/.cache/pip-analyst -r analyst/requirements.txt
           export ANALYST_API_KEY=$(openssl rand -hex 32)

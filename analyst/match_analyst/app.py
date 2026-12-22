@@ -19,6 +19,7 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Header, HTTPException
 
 from .graph import AnalysisFailed, analyse, build_graph
+from .llm import chat_model
 from .prices import cost_usd
 from .schema import AnalysisRequest, AnalysisResponse
 
@@ -26,16 +27,13 @@ log = logging.getLogger("match_analyst")
 
 CACHE_TTL = 6 * 3600
 TIMEOUT = float(os.getenv("ANALYSIS_TIMEOUT", "240"))  # seconds for one analysis, tools included
-DEFAULT_MODEL = "deepseek:deepseek-flash"
+FREE_MODEL, PAID_MODEL = "gemini:gemini-3.5-flash-lite", "deepseek:deepseek-flash"
 
 
 def make_llm():
-    """The chat model, from ANALYST_MODEL as "provider:model" (LangChain's init_chat_model).
-    The default is DeepSeek's; its key is DEEPSEEK_API_KEY. Another provider needs its
-    LangChain package installed and its own key, and nothing else here changes."""
-    from langchain.chat_models import init_chat_model
-
-    return init_chat_model(os.getenv("ANALYST_MODEL", DEFAULT_MODEL), timeout=TIMEOUT, max_retries=2)
+    """The chat model: ANALYST_MODEL if it's set, else Google's free one if there's a GEMINI_API_KEY,
+    else DeepSeek's (DEEPSEEK_API_KEY)."""
+    return chat_model(os.getenv("ANALYST_MODEL") or (FREE_MODEL if os.getenv("GEMINI_API_KEY") else PAID_MODEL), TIMEOUT)
 
 
 class Cache:

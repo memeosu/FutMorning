@@ -25,7 +25,7 @@ It runs the same GitHub workflow as the real bot. The staging Worker asks for it
    - `WEBHOOK_SECRET`: any long random string
    - `BOT_API_KEY`: another long random string (not the real bot's)
    - `GITHUB_TOKEN`: the same kind of token as the real Worker's (Actions: read and write on this repo); the same token works
-   - `DEEPSEEK_API_KEY` (optional, for `/ask`) and `MCP_API_KEY` (optional, for `/mcp`: a long random string)
+   - `GEMINI_API_KEY` (optional, for `/ask`) and `MCP_API_KEY` (optional, for `/mcp`: a long random string)
 
 4. **Deploy it**, then connect Telegram to it:
    ```
@@ -37,7 +37,7 @@ It runs the same GitHub workflow as the real bot. The staging Worker asks for it
    - Secrets: `TELEGRAM_BOT_TOKEN` (staging bot), `TELEGRAM_CHAT_ID`, `BOT_API_KEY` (the staging one from step 3)
    - Variable: `BOT_API_URL` = the staging Worker's address from step 4
 
-   `VIDEO_SOURCES` and `YOUTUBE_API_KEY` come from the repository's secrets, so they don't need copying, and nor does `DEEPSEEK_API_KEY` for the match analyst.
+   `VIDEO_SOURCES` and `YOUTUBE_API_KEY` come from the repository's secrets, so they don't need copying, and nor does `GEMINI_API_KEY` for the match analyst.
 
    (The real bot's runs use an environment called `production`. GitHub creates it on the first run; it needs nothing in it, as the repository's secrets are used.)
 

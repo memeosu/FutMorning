@@ -1,7 +1,7 @@
 // Each Telegram update: commands, button presses and typed answers.
 
 import { adminLink } from "./admin.js";
-import { cmdAsk } from "./ask.ts";
+import { canAsk, cmdAsk } from "./ask.ts";
 import { cmdFollow, cmdLast, cmdNext, cmdReport, cmdTable, cmdTeams, cmdTimezone, cmdUnfollow, cmdUsers, cmdWindow, decide, pickAction } from "./commands.js";
 import { ensureOwner, getFollows, getUser, isOwner } from "./db.ts";
 import { onboardAction, onboardText, startOnboarding } from "./onboarding.js";
@@ -94,7 +94,7 @@ export async function handleUpdate(update, env) {
   }
   if (!m) {
     if (user.onboard) return onboardText(env, user, msg.text.trim()).catch((e) => send(env, chat, `⚠️ ${esc(e.message)}`));
-    if (/\?$/.test(msg.text.trim()) && env.DEEPSEEK_API_KEY) return cmdAsk(env, user, msg.text.trim());
+    if (/\?$/.test(msg.text.trim()) && canAsk(env)) return cmdAsk(env, user, msg.text.trim());
     return send(env, chat, "Send /help to see the commands.");
   }
   if (user.onboard) { // a command ends any step waiting for text

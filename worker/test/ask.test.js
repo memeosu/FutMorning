@@ -12,7 +12,7 @@ const TREND = () => looks("stat_trend", { team: "Real Madrid", stat: "xg" });
 
 beforeEach(async () => {
   queued = [];
-  env = makeEnv({ DEEPSEEK_API_KEY: "k", MAX_ASKS: "2", DELIVERIES: { send: async (body) => queued.push(body) } });
+  env = makeEnv({ DEEPSEEK_API_KEY: "k", RETRY_SCALE: "0", MAX_ASKS: "2", DELIVERIES: { send: async (body) => queued.push(body) } });
   await _test.ensureSchema(env);
   await saveMatches(env, MATCHES);
   for (const id of [OWNER, "7"]) await env.DB.prepare("INSERT INTO users (chat_id, name, status, created) VALUES (?, 'Sam', 'active', 0)").bind(id).run();
@@ -21,8 +21,8 @@ beforeEach(async () => {
   replies = []; seen = [];
   const telegram = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
-    if (!String(url).startsWith("https://api.deepseek.com/")) return telegram(url, init);
-    seen.push(JSON.parse(init.body));
+    if (!/^https:\/\/(api\.deepseek|generativelanguage\.googleapis)\.com\//.test(url)) return telegram(url, init);
+    seen.push({ ...JSON.parse(init.body), url, key: init.headers.authorization });
     const next = replies.shift();
     return typeof next === "number" ? new Response("busy", { status: next }) : Response.json({ choices: [{ message: next }], usage: { prompt_tokens: 100, completion_tokens: 10 } });
   };
@@ -77,9 +77,31 @@ test("a wrong tool call is explained to the model, and lookups stop after six ro
 
 test("the model failing gives an apology, not silence or a retry", async () => {
   await say("7", "/ask our xG?");
-  replies = [503];
+  replies = [503, 503, 429, 503]; // the first try and three more
   assert.equal(await consume(), 1);
   assert.match(sent()[0], /couldn't work that one out/);
+});
+
+test("a busy model is tried again", async () => {
+  await say("7", "/ask our xG?");
+  replies = [503, 429, TREND(), says("2.00.")];
+  await consume();
+  assert.deepEqual(sent(), ["2.00."]);
+});
+
+test("with a Gemini key Google's model answers, its signatures go back, and people are told once", async () => {
+  env.GEMINI_API_KEY = "g";
+  const signed = TREND();
+  signed.tool_calls[0].extra_content = { google: { thought_signature: "sig" } };
+  await say("7", "/ask our xG?");
+  replies = [signed, says("2.00.")];
+  await consume();
+  assert.match(seen[0].url, /^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/openai\/chat\/completions$/);
+  assert.deepEqual([seen[0].key, seen[0].model], ["Bearer g", "gemini-3.5-flash-lite"]);
+  assert.equal(seen[1].messages[2].tool_calls[0].extra_content.google.thought_signature, "sig");
+  assert.match(sent()[0], /Google may use them/);
+  await say("7", "/ask our xG?");
+  assert.equal(sent().filter((t) => /Google may use them/.test(t)).length, 1);
 });
 
 test("each person has a number of questions a day; the owner doesn't", async () => {

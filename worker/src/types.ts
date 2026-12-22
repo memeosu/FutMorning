@@ -10,7 +10,8 @@ export interface Env {
   WEBHOOK_SECRET: string;
   GITHUB_TOKEN: string;
   BOT_API_KEY: string;
-  DEEPSEEK_API_KEY?: string; // /ask answers only when it's set
+  GEMINI_API_KEY?: string; // /ask answers only when this or DEEPSEEK_API_KEY is set; this one goes first
+  DEEPSEEK_API_KEY?: string;
   MCP_API_KEY?: string; // /mcp answers only when it's set
   // vars (wrangler.toml)
   GITHUB_REPO: string;
@@ -27,6 +28,7 @@ export interface Env {
   // tests point these elsewhere
   TELEGRAM_API?: string;
   LLM_API?: string;
+  RETRY_SCALE?: string; // tests: 0, so retries don't wait
   // set per request: where Telegram fetches the /next and /table pictures
   PUBLIC_URL?: string;
 }
@@ -46,6 +48,8 @@ export interface User {
   clear_days: number;
   reports_day: string;
   reports_count: number;
+  asks_day: string;
+  asks_count: number;
   onboard: string | null;
   created: number;
   last_seen: number | null;

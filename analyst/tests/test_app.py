@@ -81,9 +81,12 @@ def test_the_cache_forgets_old_answers_and_stays_small():
 
 
 def test_the_model_comes_from_the_environment(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test")
     llm = service.make_llm()
     assert type(llm).__name__ == "ChatDeepSeek" and llm.model_name == "deepseek-flash"
+    monkeypatch.setenv("GEMINI_API_KEY", "test")  # the free one goes first
+    assert service.make_llm().model_name == "gemini-3.5-flash-lite"
     monkeypatch.setenv("ANALYST_MODEL", "deepseek:deepseek-v4-pro")
     assert service.make_llm().model_name == "deepseek-v4-pro"
 

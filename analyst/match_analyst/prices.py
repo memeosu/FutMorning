@@ -9,6 +9,7 @@ from .schema import Usage
 PRICES = {
     "deepseek-flash": (0.006, 0.30, 1.20),
     "deepseek-v4-pro": (0.044, 1.32, 3.96),
+    "gemini-3.5-flash-lite": (0, 0, 0),   # on the free plan; $0.03, $0.30 and $2.50 on the paid one
 }
 
 

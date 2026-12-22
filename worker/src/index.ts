@@ -13,7 +13,7 @@
 // /api/deliveries/queue, and the Worker's queue consumer sends it, with retries.
 //
 // Secrets: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (owner), WEBHOOK_SECRET, GITHUB_TOKEN, BOT_API_KEY;
-//          optional: DEEPSEEK_API_KEY (/ask), MCP_API_KEY (/mcp)
+//          optional: GEMINI_API_KEY or DEEPSEEK_API_KEY (/ask), MCP_API_KEY (/mcp)
 // Vars:    GITHUB_REPO, MAX_USERS, MAX_TEAMS, MAX_REPORTS, SIGNUP, MAX_SIGNUPS_DAY, MAX_PER_MINUTE
 // Public:  /status (metrics.ts). With a key: /mcp (mcp.ts)
 // Admin:   /admin (sign in with the /admin command; see admin.js)

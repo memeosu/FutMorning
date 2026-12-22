@@ -23,12 +23,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent), str(HERE)]
 
-from langchain.chat_models import init_chat_model  # noqa: E402
 from matches import CACHE, load  # noqa: E402
 
 from match_analyst import tools  # noqa: E402
 from match_analyst.graph import AnalysisFailed, all_bad, brief_text, build_graph, evidence_in, unsupported, usage_of  # noqa: E402
 from match_analyst.grounding import NUMBER, Evidence, numbers  # noqa: E402
+from match_analyst.llm import chat_model  # noqa: E402
 from match_analyst.prices import cost_usd  # noqa: E402
 from match_analyst.schema import AnalysisRequest  # noqa: E402
 
@@ -53,7 +53,7 @@ Reply with JSON only: {"points": [{"n": 1, "label": "supported", "why": "at most
 
 
 def model(name):
-    return init_chat_model(f"deepseek:{name}", timeout=300, max_retries=3)
+    return chat_model(f'{name.partition("-")[0]}:{name}', timeout=300)
 
 
 def spent(what, usd):

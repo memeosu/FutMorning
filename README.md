@@ -61,7 +61,7 @@ It hands in with a `submit_analysis` tool, so the answer always has the same sha
 
 **Every number is checked.** Code, not another model, looks for each number of the breakdown in what the tools returned (`analyst/match_analyst/grounding.py`). If one isn't there the agent gets the list back and hands in again, once. A point that still has one is dropped, and with fewer than two points left nothing is sent. The check has limits: it notices most wrong decimals and percentages, but a wrong small whole number usually gets through because that number is somewhere in the data anyway, and it can't tell that a real number was given the wrong meaning. [analyst/eval](analyst/eval/README.md) measures this on 64 real matches, and compares two models.
 
-Each match is analysed once per side that someone follows, and the answer is kept in the match's state, so later runs don't pay for it again. The report run starts the analyst beside the bot, so there's nothing to host: add a `DEEPSEEK_API_KEY` secret to the repository and it's on. Without it, or if the analyst fails, everything else goes out as usual. `ANALYST_MODEL` (a repository variable, any LangChain `provider:model`) picks another model; `ANALYST_URL` and an `ANALYST_API_KEY` secret point the bot at an analyst hosted elsewhere (`docker build analyst/`).
+Each match is analysed once per side that someone follows, and the answer is kept in the match's state, so later runs don't pay for it again. The report run starts the analyst beside the bot, so there's nothing to host: add a `GEMINI_API_KEY` secret to the repository and it's on, with Google's free Gemini 3.5 Flash-Lite. The key comes from [Google AI Studio](https://aistudio.google.com/api-keys), from a project **without billing** (one on a prepay plan with no credit is refused). A `DEEPSEEK_API_KEY` works too and costs a fraction of a cent per match; if both are set, Gemini is used. Without a key, or if the analyst fails, everything else goes out as usual. `ANALYST_MODEL` (a repository variable: `gemini:<model>` or any LangChain `provider:model`) picks another model; `ANALYST_URL` and an `ANALYST_API_KEY` secret point the bot at an analyst hosted elsewhere (`docker build analyst/`).
 
 ## Questions and match history
 
@@ -77,7 +77,9 @@ A language model picks the lookups and writes the answer, but it only gets these
 | `match_details` | One match: goals and every stat |
 | `compare_teams` | Two teams' averages over the same period |
 
-Averages come from the database, not the model, and the same number check as the analyst's runs on the answer: a number that isn't in the tool results sends it back once, and if it's still there the message says so. Answers are worked out on the delivery queue, because Telegram wants its webhook answered at once. It needs the Worker secret `DEEPSEEK_API_KEY`.
+Averages come from the database, not the model, and the same number check as the analyst's runs on the answer: a number that isn't in the tool results sends it back once, and if it's still there the message says so. Answers are worked out on the delivery queue, because Telegram wants its webhook answered at once. It needs the Worker secret `GEMINI_API_KEY` or `DEEPSEEK_API_KEY` (Gemini goes first).
+
+**Privacy.** On its free plan Google may use what it's sent to improve its products. The bot sends the question and the names of the teams the person follows, no name or chat id, and says so before someone's first answer.
 
 The history starts with the first run after an update. To add the season so far: Actions → "Football report" → Run workflow with `backfill` ticked (60 matches a run; run it again for the rest).
 
@@ -198,7 +200,7 @@ Shared by everyone:
    ```powershell
    pwsh -ExecutionPolicy Bypass -File worker\setup.ps1
    ```
-   For `/ask` and MCP, also run `npx wrangler secret put DEEPSEEK_API_KEY` and `npx wrangler secret put MCP_API_KEY` in `worker/`.
+   For `/ask` and MCP, also run `npx wrangler secret put GEMINI_API_KEY` and `npx wrangler secret put MCP_API_KEY` in `worker/`.
    It's safe to run again: it skips what's done, redeploys and reconnects Telegram.
 6. Send `/follow <your team>` to the bot.
 
